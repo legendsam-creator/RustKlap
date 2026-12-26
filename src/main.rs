@@ -25,6 +25,7 @@ struct Options {
     quality: String,
     aspect_ratio: String,
     prompt: String,
+    hook_title: String,
     feedback_file: Option<PathBuf>,
     keep_editable: bool,
     face_tracking: bool,
@@ -36,6 +37,7 @@ struct RenderSettings<'a> {
     focus_x: f64,
     quality: &'a str,
     aspect_ratio: &'a str,
+    hook_title: &'a str,
     face_tracking: bool,
 }
 
@@ -139,6 +141,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         focus_x: options.focus_x,
         quality: &options.quality,
         aspect_ratio: &options.aspect_ratio,
+        hook_title: &options.hook_title,
         face_tracking: options.face_tracking,
     };
     for (index, candidate) in selected.iter().enumerate() {
@@ -181,6 +184,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         quality: "light".to_string(),
         aspect_ratio: "9:16".to_string(),
         prompt: String::new(),
+        hook_title: String::new(),
         feedback_file: None,
         keep_editable: false,
         face_tracking: false,
@@ -215,6 +219,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--quality" => options.quality = value.to_ascii_lowercase(),
             "--aspect-ratio" => options.aspect_ratio = value.to_string(),
             "--prompt" => options.prompt = value.to_string(),
+            "--hook-title" => options.hook_title = value.split_whitespace().collect::<Vec<_>>().join(" "),
             "--feedback-file" => options.feedback_file = Some(PathBuf::from(value)),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
@@ -246,6 +251,9 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     }
     if !matches!(options.language.as_str(), "en" | "sw") {
         return Err("--language must be en (English) or sw (Kiswahili)".into());
+    }
+    if options.hook_title.chars().count() > 100 {
+        return Err("--hook-title must be 100 characters or fewer".into());
     }
     if options.prompt.chars().count() > 200 {
         return Err("--prompt must be 200 characters or fewer".into());
@@ -591,6 +599,7 @@ fn render_clip(
             settings.caption_style,
             width,
             height,
+            settings.hook_title,
         ),
     )?;
 
@@ -740,6 +749,8 @@ fn ass_escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('{', "\\{")
         .replace('}', "\\}")
+        .replace('\r', "")
+        .replace('\n', "\\N")
 }
 
 fn build_ass(
@@ -749,6 +760,7 @@ fn build_ass(
     caption_style: &str,
     width: u32,
     height: u32,
+    hook_title: &str,
 ) -> String {
     let scale = width as f64 / 1080.0;
     let (base_font, outline, shadow, margin) = match caption_style {
@@ -764,9 +776,22 @@ fn build_ass(
     let style_line = format!(
         "Style: Default,Arial,{font},&H00FFFFFF,&H0000C7FF,&H00101010,&H64000000,{bold},0,0,0,100,100,0,0,{back_style},{outline},{shadow},2,70,70,{margin},1"
     );
-    let mut ass = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n{style_line}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    let hook_font = (48.0 * scale).round() as u32;
+    let hook_style = format!(
+        "Style: Hook,Arial,{hook_font},&H00FFFFFF,&H0000C7FF,&H00101010,&H960B0D11,1,0,0,0,100,100,0,0,3,8,3,8,60,60,55,1"
     );
+    let mut ass = format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n{style_line}\n{hook_style}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    );
+
+    let title = hook_title.trim();
+    if !title.is_empty() && end > start {
+        ass.push_str(&format!(
+            "Dialogue: 1,0:00:00.00,{},Hook,,0,0,0,,{}\\n",
+            ass_timestamp((end - start).min(3.5)),
+            ass_escape(title)
+        ));
+    }
 
     for cue in cues.iter().filter(|cue| cue.end > start && cue.start < end) {
         let cue_start = cue.start.max(start) - start;
@@ -852,6 +877,7 @@ OPTIONS:
   --quality <name>            light (720p, default) or standard (1080p)
   --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
   --prompt <text>              Boost windows with matching transcript keywords
+  --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
   --face-tracking              Track a dominant face for automatic crop framing (CPU-heavy)
   --editable                  Keep clean intermediates for later edits
@@ -870,6 +896,7 @@ NOTES:
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
+  --hook-title is a visual opening overlay; it does not alter the transcript.
   --language applies to local Whisper only; Kiswahili needs a multilingual model (not *.en.bin).
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
   --face-tracking follows a dominant detected face; it is not speaker recognition.
@@ -931,13 +958,18 @@ mod caption_tests {
             end: 3.0,
             text: "Hello world".to_string(),
         }];
-        let ass = build_ass(&cues, 0.0, 4.0, "punchy", 1080, 1920);
+        let ass = build_ass(&cues, 0.0, 4.0, "punchy", 1080, 1920, "New product launch");
         assert!(ass.contains("Fontsize,"));
         assert!(ass.contains("62,"));
         assert!(ass.contains("PlayResX: 1080"));
         assert!(ass.contains("{\\kf"));
         assert!(ass.contains("Hello"));
         assert!(ass.contains("world"));
+        assert!(ass.contains("Style: Hook"));
+        assert!(ass.contains("New product launch"));
+        assert!(ass.contains("Dialogue: 1,0:00:00.00,0:00:03.50,Hook"));
+        let without_title = build_ass(&cues, 0.0, 4.0, "punchy", 1080, 1920, "");
+        assert!(!without_title.contains("Dialogue: 1,"));
     }
 }
 
