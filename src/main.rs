@@ -18,6 +18,7 @@ struct Options {
     max_seconds: f64,
     caption_style: String,
     focus_x: f64,
+    quality: String,
 }
 
 fn main() {
@@ -110,6 +111,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             &output,
             &options.caption_style,
             options.focus_x,
+            &options.quality,
         )?;
     }
 
@@ -137,6 +139,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         max_seconds: 55.0,
         caption_style: "classic".to_string(),
         focus_x: 50.0,
+        quality: "light".to_string(),
     };
 
     let mut index = 1;
@@ -154,6 +157,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--max-seconds" => options.max_seconds = value.parse()?,
             "--caption-style" => options.caption_style = value.to_ascii_lowercase(),
             "--focus-x" => options.focus_x = value.parse()?,
+            "--quality" => options.quality = value.to_ascii_lowercase(),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -175,6 +179,9 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     }
     if !options.focus_x.is_finite() || !(0.0..=100.0).contains(&options.focus_x) {
         return Err("--focus-x must be between 0 and 100".into());
+    }
+    if !matches!(options.quality.as_str(), "light" | "standard") {
+        return Err("--quality must be light (720p) or standard (1080p)".into());
     }
     Ok(options)
 }
@@ -297,7 +304,13 @@ fn render_clip(
     output: &Path,
     caption_style: &str,
     focus_x: f64,
+    quality: &str,
 ) -> Result<(), Box<dyn Error>> {
+    let (width, height) = if quality == "standard" {
+        (1080u32, 1920u32)
+    } else {
+        (720u32, 1280u32)
+    };
     let caption_name = format!("captions_{index:02}.srt");
     let caption_path = output.join(&caption_name);
     fs::write(
@@ -309,12 +322,12 @@ fn render_clip(
     let ass_path = output.join(&ass_name);
     fs::write(
         &ass_path,
-        build_ass(cues, candidate.start, candidate.end, caption_style),
+        build_ass(cues, candidate.start, candidate.end, caption_style, width, height),
     )?;
 
     let clip_name = format!("clip_{index:02}.mp4");
     let filter = format!(
-        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:x='(iw-ow)*{focus_x:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}"
+        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{focus_x:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}"
     );
     let duration = candidate.end - candidate.start;
     let result = Command::new("ffmpeg")
@@ -380,14 +393,30 @@ fn ass_escape(text: &str) -> String {
         .replace('}', "\\}")
 }
 
-fn build_ass(cues: &[Cue], start: f64, end: f64, caption_style: &str) -> String {
-    let style_line = match caption_style {
-        "punchy" => "Style: Default,Arial,62,&H00FFFFFF,&H0000B5FF,&H00101010,&H64000000,1,0,0,0,100,100,0,0,1,5,2,2,70,70,180,1",
-        "clean" => "Style: Default,Arial,46,&H00FFFFFF,&H0069D4F2,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,80,80,160,1",
-        _ => "Style: Default,Arial,54,&H00FFFFFF,&H0000C7FF,&H00101010,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,70,70,180,1",
+fn build_ass(
+    cues: &[Cue],
+    start: f64,
+    end: f64,
+    caption_style: &str,
+    width: u32,
+    height: u32,
+) -> String {
+    let scale = width as f64 / 1080.0;
+    let (base_font, outline, shadow, margin) = match caption_style {
+        "punchy" => (62u32, 5u32, 2u32, 180u32),
+        "clean" => (46u32, 2u32, 0u32, 160u32),
+        _ => (54u32, 4u32, 1u32, 180u32),
     };
+    let font = (base_font as f64 * scale).round() as u32;
+    let outline = (outline as f64 * scale).round() as u32;
+    let shadow = (shadow as f64 * scale).round() as u32;
+    let margin = (margin as f64 * scale).round() as u32;
+    let (bold, back_style) = if caption_style == "clean" { (0, 1) } else { (1, 1) };
+    let style_line = format!(
+        "Style: Default,Arial,{font},&H00FFFFFF,&H0000C7FF,&H00101010,&H64000000,{bold},0,0,0,100,100,0,0,{back_style},{outline},{shadow},2,70,70,{margin},1"
+    );
     let mut ass = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n{style_line}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n{style_line}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     );
 
     for cue in cues.iter().filter(|cue| cue.end > start && cue.start < end) {
@@ -470,6 +499,7 @@ OPTIONS:
   --max-seconds <n>           Maximum clip length (default: 55, max: 180)
   --caption-style <name>      classic, punchy or clean word-highlighting captions
   --focus-x <0-100>           Manual horizontal crop focus (default: 50)
+  --quality <name>            light (720p, default) or standard (1080p)
 
 EXAMPLE:
   rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
@@ -481,6 +511,7 @@ REQUIREMENTS:
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   --focus-x sets a manual crop position; automatic face tracking is not included.
+  --quality light reduces pixel count for lower-resource computers.
   Review timing, framing, captions and rights before publishing.
 
 LOCAL STUDIO:
@@ -504,6 +535,7 @@ mod caption_tests {
         let ass = build_ass(&cues, 0.0, 4.0, "punchy");
         assert!(ass.contains("Fontsize,"));
         assert!(ass.contains("62,"));
+        assert!(ass.contains("PlayResX: 1080"));
         assert!(ass.contains("{\\kf"));
         assert!(ass.contains("Hello"));
         assert!(ass.contains("world"));
