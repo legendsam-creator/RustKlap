@@ -35,6 +35,7 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 ## Language support
 
 - First-release interface languages: English and Kiswahili (Swahili).
+- The explainable transcript scorer, topic-prompt filtering and local feedback keyword normalization include English and common Kiswahili vocabulary; the scorer remains heuristic, not semantic AI.
 - Local Whisper transcription accepts `--language en` or `--language sw`; English is the default.
 - Kiswahili transcription requires a multilingual whisper.cpp model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili.
 - Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.

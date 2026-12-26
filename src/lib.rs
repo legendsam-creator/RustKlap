@@ -125,49 +125,64 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
         "remember", "discover", "imagine", "actually", "danger", "reason",
         "difference", "result", "fails", "works",
     ];
+    const SWAHILI_HOOKS: &[&str] = &[
+        "nini", "siri", "kosa", "makosa", "kamwe", "daima", "muhimu", "ajabu",
+        "tatizo", "suluhisho", "somo", "kujifunza", "ukweli", "tofauti", "matokeo",
+        "hatimaye", "sababu", "gundua", "fikiria", "hatari", "bora", "mbaya",
+    ];
     const CONTRAST: &[&str] = &["but", "however", "instead", "although", "yet", "except"];
+    const SWAHILI_CONTRAST: &[&str] = &["lakini", "ingawa", "badala", "ila"];
     const CAUSAL: &[&str] = &["because", "therefore", "reason", "result", "means", "so"];
+    const SWAHILI_CAUSAL: &[&str] = &["sababu", "hivyo", "maana", "matokeo"];
     const PAYOFF: &[&str] = &[
         "solution", "lesson", "learn", "finally", "discover", "understand", "works",
         "fails", "changed", "improved", "answer", "result",
     ];
+    const SWAHILI_PAYOFF: &[&str] = &[
+        "suluhisho", "somo", "kujifunza", "hatimaye", "gundua", "elewa", "jibu",
+        "matokeo", "imebadilika", "imeboreshwa",
+    ];
     const AUDIENCE: &[&str] = &["you", "your", "we", "our", "i", "my"];
+    const SWAHILI_AUDIENCE: &[&str] = &["wewe", "yako", "yenu", "sisi", "yetu", "mimi", "yangu"];
     const FILLERS: &[&str] = &["um", "uh", "erm", "basically"];
+    const SWAHILI_FILLERS: &[&str] = &["yaani", "eh", "hmm"];
 
     let contains_any = |terms: &[&str]| words.iter().any(|word| terms.contains(word));
     let distinct_hook_hits = HOOKS
         .iter()
+        .chain(SWAHILI_HOOKS.iter())
         .filter(|term| words.iter().any(|word| *word == **term))
         .count() as f64;
     let contrast_hits = words
         .iter()
-        .filter(|word| CONTRAST.contains(word))
+        .filter(|word| CONTRAST.contains(word) || SWAHILI_CONTRAST.contains(word))
         .count()
         .min(3) as f64;
     let causal_hits = words
         .iter()
-        .filter(|word| CAUSAL.contains(word))
+        .filter(|word| CAUSAL.contains(word) || SWAHILI_CAUSAL.contains(word))
         .count()
         .min(3) as f64;
     let payoff_hits = words
         .iter()
-        .filter(|word| PAYOFF.contains(word))
+        .filter(|word| PAYOFF.contains(word) || SWAHILI_PAYOFF.contains(word))
         .count()
         .min(3) as f64;
     let audience_hits = words
         .iter()
-        .filter(|word| AUDIENCE.contains(word))
+        .filter(|word| AUDIENCE.contains(word) || SWAHILI_AUDIENCE.contains(word))
         .count()
         .min(5) as f64;
     let number_hits = words
         .iter()
         .filter(|word| word.chars().any(|ch| ch.is_ascii_digit())
-            || matches!(**word, "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"))
+            || matches!(**word, "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"
+                | "moja" | "mbili" | "tatu" | "nne" | "tano" | "sita" | "saba" | "nane" | "tisa" | "kumi"))
         .count()
         .min(4) as f64;
     let filler_hits = words
         .iter()
-        .filter(|word| FILLERS.contains(word))
+        .filter(|word| FILLERS.contains(word) || SWAHILI_FILLERS.contains(word))
         .count()
         .min(5) as f64;
 
@@ -188,6 +203,13 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
         "how to",
         "the truth",
         "the problem",
+        "kwa nini",
+        "jinsi ya",
+        "hii ndiyo sababu",
+        "hii ndio sababu",
+        "ukweli ni kwamba",
+        "tatizo ni",
+        "suluhisho ni",
     ]
     .iter()
     .any(|phrase| lower.contains(phrase));
@@ -230,7 +252,7 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     if has_opening_pattern {
         score += 2.0;
     }
-    if contains_any(&["subscribe", "follow", "share"]) {
+    if contains_any(&["subscribe", "follow", "share", "fuata", "shiriki", "jisajili"]) {
         score += 0.35;
     }
     score -= filler_hits * 0.8;
@@ -343,6 +365,10 @@ fn prompt_relevance_score(text: &str, prompt: &str) -> f64 {
         "find", "for", "from", "how", "i", "in", "is", "it", "me", "moments",
         "of", "on", "or", "part", "show", "that", "the", "this", "to", "video",
         "was", "were", "what", "when", "where", "which", "who", "with", "you",
+        "na", "wa", "ya", "za", "kwa", "ni", "katika", "hii", "hiyo", "ile", "hizo",
+        "yake", "zao", "wako", "sana", "pia", "au", "si", "tu", "bila", "kama",
+        "kwamba", "ambapo", "hivyo", "ndiyo", "ndio", "hapo", "huku", "huko",
+        "kila", "kuwa", "mimi", "wewe", "sisi", "yeye", "wao",
     ];
     fn terms(value: &str) -> Vec<String> {
         value
@@ -587,6 +613,22 @@ mod tests {
         let strong = "Here is why this works. You may think it is simple, but the surprising result is a better solution because the first step changes everything!";
         let weak = "Today we are talking about something and then we will continue with a few other things.";
         assert!(text_score(strong, 6, 30.0) > text_score(weak, 6, 30.0));
+    }
+
+    #[test]
+    fn ranks_kiswahili_hooks_contrast_and_payoff_above_generic_speech() {
+        let strong = "Kwa nini watu hufanya makosa? Lakini hii ndiyo sababu suluhisho hili hatimaye linafanya kazi!";
+        let weak = "Leo tunazungumza kuhusu mambo ya kawaida katika maisha yetu. Watu wanaendelea kufanya shughuli mbalimbali kila siku.";
+        assert!(text_score(strong, 4, 24.0) > text_score(weak, 4, 24.0));
+    }
+
+    #[test]
+    fn kiswahili_prompt_and_feedback_stopwords_keep_topic_terms() {
+        assert!(prompt_relevance_score("Betri ya jua huhifadhi nishati", "betri ya jua") > 20.0);
+        assert_eq!(prompt_relevance_score("video ya kawaida", "kwa na ya"), 0.0);
+        let terms = unique_terms("betri ya jua na nishati kwa watu");
+        assert!(terms.contains(&"betri".to_string()));
+        assert!(!terms.iter().any(|term| ["ya", "na", "kwa"].contains(&term.as_str())));
     }
 
     #[test]
