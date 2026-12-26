@@ -40,6 +40,7 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --transcript "$tmp_dir/source.srt" \
   --count 1 --min-seconds 10 --max-seconds 12 \
   --caption-style punchy --focus-x 58 --quality light \
+  --prompt "surprising result" \
   --out "$tmp_dir/cli-output"
 
 clip="$tmp_dir/cli-output/clip_01.mp4"
@@ -85,12 +86,13 @@ curl -fsS -X POST -H "Content-Type: text/plain" \
 
 curl -fsS -X POST -H "Content-Type: application/octet-stream" \
   --data-binary @"$tmp_dir/source.mp4" \
-  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light" \
+  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result" \
   >"$tmp_dir/server-result.json"
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
 grep -q '"start_seconds":' "$tmp_dir/server-result.json"
 grep -q '"manifest_url":' "$tmp_dir/server-result.json"
+grep -q '"prompt_applied":true' "$tmp_dir/server-result.json"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/captions_01.ass" -o "$tmp_dir/server-captions.ass"
 grep -Fq '{\kf' "$tmp_dir/server-captions.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/server-captions.ass"

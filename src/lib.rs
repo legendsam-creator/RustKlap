@@ -230,12 +230,13 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     score.max(0.0)
 }
 
-/// Rank transcript windows whose durations fall within the supplied bounds.
-pub fn find_candidates(
+/// Rank transcript windows, optionally preferring transcript language matching a topic prompt.
+pub fn find_candidates_with_prompt(
     cues: &[Cue],
     media_duration: f64,
     min_seconds: f64,
     max_seconds: f64,
+    prompt: &str,
 ) -> Vec<Candidate> {
     if cues.is_empty()
         || !media_duration.is_finite()
@@ -288,7 +289,8 @@ pub fn find_candidates(
                 .map(|cue| cue.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let score = text_score(&text, included.len(), *length);
+            let score = text_score(&text, included.len(), *length)
+                + prompt_relevance_score(&text, prompt);
             let excerpt = text.chars().take(180).collect::<String>();
             candidates.push(Candidate {
                 start,
@@ -301,6 +303,64 @@ pub fn find_candidates(
 
     candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
     candidates
+}
+
+/// Rank transcript windows without applying topic focus.
+pub fn find_candidates(
+    cues: &[Cue],
+    media_duration: f64,
+    min_seconds: f64,
+    max_seconds: f64,
+) -> Vec<Candidate> {
+    find_candidates_with_prompt(cues, media_duration, min_seconds, max_seconds, "")
+}
+
+/// Score lexical overlap between a prompt and a candidate transcript excerpt.
+/// This is keyword matching only; it does not infer synonyms or meaning.
+fn prompt_relevance_score(text: &str, prompt: &str) -> f64 {
+    const STOP_WORDS: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "best", "by", "clip", "clips",
+        "find", "for", "from", "how", "i", "in", "is", "it", "me", "moments",
+        "of", "on", "or", "part", "show", "that", "the", "this", "to", "video",
+        "was", "were", "what", "when", "where", "which", "who", "with", "you",
+    ];
+    fn terms(value: &str) -> Vec<String> {
+        value
+            .to_lowercase()
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| word.chars().count() > 2 && !STOP_WORDS.contains(word))
+            .map(str::to_string)
+            .collect()
+    }
+
+    let requested = terms(prompt);
+    if requested.is_empty() {
+        return 0.0;
+    }
+    let candidate = terms(text);
+    let mut unique_requested: Vec<&str> = Vec::new();
+    for term in &requested {
+        if !unique_requested.contains(&term.as_str()) {
+            unique_requested.push(term.as_str());
+        }
+    }
+    let matches = unique_requested
+        .iter()
+        .filter(|term| candidate.iter().any(|word| word == **term))
+        .count();
+    if matches == 0 {
+        return 0.0;
+    }
+
+    let coverage = matches as f64 / unique_requested.len() as f64;
+    let phrase_bonus = if prompt.trim().len() >= 4
+        && text.to_lowercase().contains(&prompt.to_lowercase())
+    {
+        3.0
+    } else {
+        0.0
+    };
+    coverage * 18.0 + matches as f64 * 1.25 + phrase_bonus
 }
 
 /// Choose the highest-scoring windows while limiting overlap between clips.
@@ -417,6 +477,15 @@ mod tests {
         let sparse = "Um, uh, this is basically the thing.";
         let clear = "This is the reason the method works because it gives you a clear result.";
         assert!(text_score(clear, 3, 20.0) > text_score(sparse, 1, 20.0));
+    }
+
+    #[test]
+    fn prompt_focus_prefers_matching_transcript_windows() {
+        let text = "The solar battery stores energy from sunlight.";
+        let score = prompt_relevance_score(text, "solar battery");
+        assert!(score > 20.0);
+        assert_eq!(prompt_relevance_score(text, ""), 0.0);
+        assert_eq!(prompt_relevance_score(text, "find the best clips"), 0.0);
     }
 
     #[test]

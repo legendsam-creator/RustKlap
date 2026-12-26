@@ -221,6 +221,17 @@ fn handle_connection(
                 .get("aspect_ratio")
                 .map(String::as_str)
                 .unwrap_or("9:16");
+            let prompt = params
+                .get("prompt")
+                .map(String::as_str)
+                .unwrap_or("")
+                .trim();
+            if prompt.chars().count() > 200 {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\"error\":\"Topic prompt must be 200 characters or fewer\"}")?;
+                return Ok(());
+            }
             if !matches!(aspect_ratio, "9:16" | "1:1" | "4:5" | "16:9") {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -255,6 +266,9 @@ fn handle_connection(
                 .arg("--aspect-ratio")
                 .arg(aspect_ratio)
                 .arg("--editable");
+            if !prompt.is_empty() {
+                command.arg("--prompt").arg(prompt);
+            }
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
             } else if let Some(model) = params.get("whisper_model").filter(|value| !value.trim().is_empty()) {
@@ -299,9 +313,10 @@ fn handle_connection(
                     }
                     clips.sort();
                     let body = format!(
-                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"prompt_applied\":{},\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
                         job,
                         aspect_ratio,
+                        !prompt.is_empty(),
                         job,
                         clips.join(","),
                         clips.len()

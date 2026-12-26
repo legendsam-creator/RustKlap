@@ -1,4 +1,4 @@
-use rustklap::{choose_non_overlapping, find_candidates, parse_srt, slice_srt, Candidate, Cue};
+use rustklap::{choose_non_overlapping, find_candidates_with_prompt, parse_srt, slice_srt, Candidate, Cue};
 use std::env;
 use std::error::Error;
 use std::ffi::OsStr;
@@ -20,6 +20,7 @@ struct Options {
     focus_x: f64,
     quality: String,
     aspect_ratio: String,
+    prompt: String,
     keep_editable: bool,
 }
 
@@ -101,7 +102,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         .into());
     }
 
-    let ranked = find_candidates(&cues, duration, options.min_seconds, options.max_seconds);
+    let ranked = find_candidates_with_prompt(
+        &cues,
+        duration,
+        options.min_seconds,
+        options.max_seconds,
+        &options.prompt,
+    );
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
         return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
@@ -156,6 +163,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         focus_x: 50.0,
         quality: "light".to_string(),
         aspect_ratio: "9:16".to_string(),
+        prompt: String::new(),
         keep_editable: false,
     };
 
@@ -181,6 +189,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--focus-x" => options.focus_x = value.parse()?,
             "--quality" => options.quality = value.to_ascii_lowercase(),
             "--aspect-ratio" => options.aspect_ratio = value.to_string(),
+            "--prompt" => options.prompt = value.to_string(),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -208,6 +217,9 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     }
     if !matches!(options.aspect_ratio.as_str(), "9:16" | "1:1" | "4:5" | "16:9") {
         return Err("--aspect-ratio must be 9:16, 1:1, 4:5 or 16:9".into());
+    }
+    if options.prompt.chars().count() > 200 {
+        return Err("--prompt must be 200 characters or fewer".into());
     }
     Ok(options)
 }
@@ -617,6 +629,7 @@ OPTIONS:
   --focus-x <0-100>           Manual horizontal crop focus (default: 50)
   --quality <name>            light (720p, default) or standard (1080p)
   --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
+  --prompt <text>              Boost windows with matching transcript keywords
   --editable                  Keep clean intermediates for later edits
 
 EXAMPLE:
@@ -631,6 +644,7 @@ NOTES:
   --focus-x sets a manual crop position; automatic face tracking is not included.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
+  --prompt uses keyword overlap only; it is not semantic AI.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 

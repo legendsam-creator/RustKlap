@@ -116,6 +116,11 @@
           <label>Minimum length (s)<input id="minSeconds" type="number" min="5" max="180" value="25"></label>
           <label>Maximum length (s)<input id="maxSeconds" type="number" min="5" max="180" value="55"></label>
         </div>
+        <div class="optional">
+          <label for="topicPrompt">Topic or moments to prioritize (optional)</label>
+          <input id="topicPrompt" type="text" maxlength="200" placeholder="e.g. solar battery design, key results, surprising failures">
+          <p class="hint">Matches words in the transcript and boosts related windows. This is keyword matching, not semantic AI.</p>
+        </div>
         <div class="fields caption-fields">
           <label>Caption theme
             <select id="captionStyle">
@@ -288,6 +293,7 @@
             focus_x: String(focusX),
             quality: $('quality').value,
             aspect_ratio: $('aspectRatio').value,
+            prompt: $('topicPrompt').value.trim(),
             whisper_model: $('whisperModel').value.trim()
           });
           $('progressText').textContent = 'Uploading and rendering ' + (completedFiles+1) + '/' + videos.length + ': ' + videoFile.name;
@@ -350,7 +356,7 @@
         const details = document.createElement('p');
         details.className = 'clip-details';
         details.textContent = 'Time ' + formatSeconds(clip.start_seconds) + '–' +
-          formatSeconds(clip.end_seconds) + ' · transcript score ' +
+          formatSeconds(clip.end_seconds) + ' · ranking score ' +
           (Number.isFinite(Number(clip.score)) ? Number(clip.score).toFixed(1) : 'n/a');
         const excerpt = document.createElement('p');
         excerpt.className = 'clip-excerpt';
