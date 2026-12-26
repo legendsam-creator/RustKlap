@@ -97,7 +97,9 @@ fn handle_connection(
     }
 
     let host = headers.get("host").map(String::as_str).unwrap_or("");
-    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    let expected_ip_host = format!("127.0.0.1:{port}");
+    let expected_localhost_host = format!("localhost:{port}");
+    if host != expected_ip_host.as_str() && host != expected_localhost_host.as_str() {
         write_json(&mut reader, 403, "{\"error\":\"Only local browser requests are allowed\"}")?;
         return Ok(());
     }
@@ -372,8 +374,7 @@ fn query_number(params: &HashMap<String, String>, key: &str, default: usize, min
     params
         .get(key)
         .and_then(|value| value.parse::<usize>().ok())
-        .map(|value| value.clamp(min, max))
-        .unwrap_or(default)
+        .map_or(default, |value| value.clamp(min, max))
 }
 
 fn query_float(params: &HashMap<String, String>, key: &str, default: f64, min: f64, max: f64) -> f64 {
