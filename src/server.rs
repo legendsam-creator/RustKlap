@@ -1352,6 +1352,28 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
     }
 
     #[test]
+    fn recognizes_original_and_saved_clip_revision_names() {
+        assert!(valid_rendered_clip_filename("clip_01.mp4"));
+        assert_eq!(clip_revision_from_name("clip_03_edit_12.mp4"), Some((3, 12)));
+        assert!(valid_rendered_clip_filename("clip_03_edit_12.mp4"));
+        assert_eq!(clip_revision_from_name("clip_00_edit_01.mp4"), None);
+        assert_eq!(clip_revision_from_name("clip_31_edit_01.mp4"), None);
+        assert_eq!(clip_revision_from_name("clip_03_edit_1000.mp4"), None);
+        assert!(!valid_rendered_clip_filename("../clip_03_edit_12.mp4"));
+        assert!(!valid_rendered_clip_filename("clip_03_edit_x.mp4"));
+    }
+
+    #[test]
+    fn recognizes_only_bounded_sequence_export_names() {
+        assert_eq!(sequence_revision_from_name("sequence_01.mp4"), Some(1));
+        assert_eq!(sequence_revision_from_name("sequence_999.mp4"), Some(999));
+        assert_eq!(sequence_revision_from_name("sequence_000.mp4"), None);
+        assert_eq!(sequence_revision_from_name("sequence_1000.mp4"), None);
+        assert_eq!(sequence_revision_from_name("../sequence_01.mp4"), None);
+        assert_eq!(sequence_revision_from_name("sequence_x1.mp4"), None);
+    }
+
+    #[test]
     fn only_accepts_known_video_extensions() {
         assert_eq!(allowed_video_extension("movie.MP4"), Some("mp4"));
         assert_eq!(allowed_video_extension("scene.webm"), Some("webm"));
