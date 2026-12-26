@@ -886,6 +886,7 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
     for (_, job, path) in directories {
         let manifest = read_manifest(&path.join("manifest.csv"));
         let mut clip_files = Vec::new();
+        let mut sequence_files = Vec::new();
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
             Err(_) => continue,
@@ -898,12 +899,22 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
             let Some(name) = file_path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !valid_rendered_clip_filename(name) {
-                continue;
+            if valid_rendered_clip_filename(name) {
+                clip_files.push(name.to_string());
+            } else if sequence_revision_from_name(name).is_some() {
+                sequence_files.push(name.to_string());
             }
-            clip_files.push(name.to_string());
         }
-        clip_files.sort();
+        clip_files.sort_by_key(|name| {
+            if let Some(index) = clip_index_from_name(name) {
+                (index, 0usize)
+            } else if let Some((index, revision)) = clip_revision_from_name(name) {
+                (index, revision)
+            } else {
+                (usize::MAX, usize::MAX)
+            }
+        });
+        sequence_files.sort_by_key(|name| sequence_revision_from_name(name).unwrap_or(usize::MAX));
         if clip_files.is_empty() {
             continue;
         }
@@ -938,15 +949,31 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
                 is_revision
             ));
         }
+        let sequences_json = sequence_files
+            .iter()
+            .map(|name| {
+                let (width, height) = probe_dimensions(&path.join(name)).unwrap_or((0, 0));
+                format!(
+                    "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"width\":{},\"height\":{}}}",
+                    json_escape(name),
+                    json_escape(&job),
+                    json_escape(name),
+                    width,
+                    height
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         let manifest_url = if path.join("manifest.csv").is_file() {
             format!("\"manifest_url\":\"/media/{}/manifest.csv\",", json_escape(&job))
         } else {
             String::new()
         };
         jobs_json.push(format!(
-            "{{\"job\":\"{}\",\"aspect_ratio\":\"{}\",{manifest_url}\"clips\":[{}]}}",
+            "{{\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"sequences\":[{}],{manifest_url}\"clips\":[{}]}}",
             json_escape(&job),
             aspect_ratio,
+            sequences_json,
             clips.join(",")
         ));
     }
@@ -1013,6 +1040,18 @@ fn clip_revision_from_name(value: &str) -> Option<(usize, usize)> {
 
 fn valid_rendered_clip_filename(value: &str) -> bool {
     clip_index_from_name(value).is_some() || clip_revision_from_name(value).is_some()
+}
+
+fn sequence_revision_from_name(value: &str) -> Option<usize> {
+    if !safe_filename(value) {
+        return None;
+    }
+    let digits = value.strip_prefix("sequence_")?.strip_suffix(".mp4")?;
+    if !(2..=3).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let revision = digits.parse::<usize>().ok()?;
+    (1..=999).contains(&revision).then_some(revision)
 }
 
 fn probe_has_audio(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {

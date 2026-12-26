@@ -280,6 +280,8 @@
       if (match) return raw.replace(clean, match[1] + ' · klipu ' + match[2] + ' · ' + match[3]);
       match = clean.match(/^Download sequence · (\d+) clips$/);
       if (match) return raw.replace(clean, 'Pakua mfululizo · klipu ' + match[1]);
+      match = clean.match(/^Download saved sequence · (.+)$/);
+      if (match) return raw.replace(clean, 'Pakua mfululizo uliohifadhiwa · ' + match[1]);
       return raw;
     }
     function localizeTextNode(node) {
@@ -468,6 +470,15 @@
           manifest.textContent = 'Download ranking manifest';
           group.append(manifest);
         }
+        for (const savedSequence of (result.sequences || [])) {
+          const savedLink = document.createElement('a');
+          savedLink.className = 'sequence-download';
+          savedLink.href = savedSequence.url;
+          savedLink.download = savedSequence.name;
+          savedLink.dataset.sequenceName = savedSequence.name;
+          savedLink.textContent = 'Download saved sequence · ' + savedSequence.name;
+          group.append(savedLink);
+        }
         const sequenceButton = document.createElement('button');
         sequenceButton.type = 'button';
         sequenceButton.className = 'sequence-export';
@@ -497,11 +508,11 @@
             });
             const payload = await response.json().catch(() => ({error:'Invalid response from sequence exporter'}));
             if (!response.ok) throw new Error(payload.details || payload.error || 'Sequence export failed');
-            group.querySelector('.sequence-download')?.remove();
             const downloadSequence = document.createElement('a');
             downloadSequence.className = 'sequence-download';
             downloadSequence.href = payload.url;
             downloadSequence.download = payload.name;
+            downloadSequence.dataset.sequenceName = payload.name;
             downloadSequence.textContent = 'Download sequence · ' + payload.clip_count + ' clips';
             group.append(downloadSequence);
             sequenceStatus.textContent = 'Sequence exported locally.';
