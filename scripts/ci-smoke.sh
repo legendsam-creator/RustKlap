@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
-set -x
 
 tmp_dir="$(mktemp -d)"
 server_pid=""
+trace_file="$tmp_dir/smoke.trace"
+exec 9>"$trace_file"
+export BASH_XTRACEFD=9
+set -x
 cleanup() {
+  local exit_status=$?
+  if [[ "$exit_status" -ne 0 ]]; then
+    echo "---- RustKlap smoke trace (last 120 lines) ----"
+    tail -n 120 "$trace_file" || true
+    if [[ -f "$tmp_dir/server.log" ]]; then
+      echo "---- RustKlap server log (last 80 lines) ----"
+      tail -n 80 "$tmp_dir/server.log" || true
+    fi
+  fi
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -213,10 +225,16 @@ curl -fsS -X POST -H "Content-Type: text/plain" \
 grep -q 'clip_01_edit_02.mp4' "$tmp_dir/edit-vertical-result.json"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-data/jobs/ci-smoke/clip_01_edit_02.mp4")" = "720x1280"
 
-printf 'clip_01.mp4\nclip_01_edit_02.mp4\n' | curl -fsS -X POST -H "Content-Type: text/plain; charset=utf-8" \
+hardcut_http_code="$(curl -sS -o "$tmp_dir/sequence-result.json" -w '%{http_code}' -X POST -H "Content-Type: text/plain; charset=utf-8" \
   --data-binary @- \
   "http://127.0.0.1:18787/api/sequence?job=ci-smoke" \
-  >"$tmp_dir/sequence-result.json"
+  <<<"clip_01.mp4
+clip_01_edit_02.mp4" || true)"
+if [[ "$hardcut_http_code" != "200" ]]; then
+  echo "Hard-cut sequence request failed with HTTP $hardcut_http_code:"
+  cat "$tmp_dir/sequence-result.json"
+  exit 1
+fi
 grep -q '"name":"sequence_01.mp4"' "$tmp_dir/sequence-result.json"
 grep -q '"clip_count":2' "$tmp_dir/sequence-result.json"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/sequence_01.mp4" -o "$tmp_dir/sequence.mp4"
