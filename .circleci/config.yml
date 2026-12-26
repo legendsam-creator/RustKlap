@@ -8,6 +8,14 @@ jobs:
     steps:
       - checkout
       - run:
+          name: Resolve Cargo dependencies
+          command: |
+            if grep -q 'name = "rs-face"' Cargo.lock; then
+              cargo metadata --locked --format-version 1 >/dev/null
+            else
+              cargo generate-lockfile
+            fi
+      - run:
           name: Install FFmpeg for the media smoke test
           command: |
             sudo apt-get update
@@ -47,6 +55,9 @@ jobs:
       - store_artifacts:
           path: target/release/rustklap
           destination: rustklap-linux
+      - store_artifacts:
+          path: Cargo.lock
+          destination: Cargo.lock
 
 workflows:
   build-test:

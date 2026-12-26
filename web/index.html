@@ -74,6 +74,9 @@
     .source-group a{color:#e4c579;text-decoration:none;font-size:11px}
     .clip-actions{display:flex;gap:8px;margin-top:10px}
     .clip-actions a{flex:1;text-align:center;text-decoration:none;font-size:11px;border:1px solid #393c43;border-radius:8px;padding:8px;color:#e4c579}
+    .face-tracking-option{display:flex;align-items:center;gap:9px;padding:11px 12px;margin-top:12px;border:1px solid #363943;border-radius:9px;background:#111318;font-size:11px;color:#e6d5ae}
+    .face-tracking-option input{width:15px;height:15px;accent-color:#cba45a}
+    .face-tracking-hint{margin-top:7px}
     .clip-rating{display:flex;gap:8px;margin-top:9px}
     .clip-rating button{flex:1;border:1px solid #3a3d45;border-radius:8px;padding:8px;background:#15171c;color:#c9cbd0;font-size:10px;cursor:pointer}
     .clip-rating button:hover{border-color:#a8874d;color:#f0d08e}
@@ -134,6 +137,11 @@
           <input id="topicPrompt" type="text" maxlength="200" placeholder="e.g. solar battery design, key results, surprising failures">
           <p class="hint">Matches words in the transcript and boosts related windows. This is keyword matching, not semantic AI.</p>
         </div>
+        <label class="face-tracking-option">
+          <input id="faceTracking" type="checkbox">
+          <span>Track dominant face for automatic crop framing</span>
+        </label>
+        <p class="hint face-tracking-hint">Optional and CPU-intensive. Samples frames locally every two seconds. It follows the largest persistent detected face, not the active speaker; manual crop focus remains the fallback.</p>
         <div class="fields caption-fields">
           <label>Caption theme
             <select id="captionStyle">
@@ -315,6 +323,7 @@
             quality: $('quality').value,
             aspect_ratio: $('aspectRatio').value,
             prompt: $('topicPrompt').value.trim(),
+            face_tracking: $('faceTracking').checked ? 'true' : 'false',
             whisper_model: $('whisperModel').value.trim()
           });
           $('progressText').textContent = 'Uploading and rendering ' + (completedFiles+1) + '/' + videos.length + ': ' + videoFile.name;

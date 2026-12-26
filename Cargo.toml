@@ -13,4 +13,9 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+[features]
+default = ["face-tracking"]
+face-tracking = ["dep:rs-face"]
+
 [dependencies]
+rs-face = { git = "https://github.com/hamr-hub/rs-face", rev = "c372fa5843d88fea66a0d96ec39e62107b5cbe3d", default-features = false, features = ["detector-haar"], optional = true }

@@ -26,6 +26,7 @@ struct Options {
     prompt: String,
     feedback_file: Option<PathBuf>,
     keep_editable: bool,
+    face_tracking: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -34,6 +35,7 @@ struct RenderSettings<'a> {
     focus_x: f64,
     quality: &'a str,
     aspect_ratio: &'a str,
+    face_tracking: bool,
 }
 
 fn main() {
@@ -136,6 +138,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         focus_x: options.focus_x,
         quality: &options.quality,
         aspect_ratio: &options.aspect_ratio,
+        face_tracking: options.face_tracking,
     };
     for (index, candidate) in selected.iter().enumerate() {
         render_clip(
@@ -178,6 +181,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         prompt: String::new(),
         feedback_file: None,
         keep_editable: false,
+        face_tracking: false,
     };
 
     let mut index = 1;
@@ -185,6 +189,11 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         let flag = &args[index];
         if flag == "--editable" {
             options.keep_editable = true;
+            index += 1;
+            continue;
+        }
+        if flag == "--face-tracking" {
+            options.face_tracking = true;
             index += 1;
             continue;
         }
@@ -348,6 +357,188 @@ fn transcribe(input: &Path, output: &Path, model: &Path) -> Result<PathBuf, Box<
     Ok(srt)
 }
 
+fn crop_x_for_center(normalized_center: f64) -> String {
+    format!(
+        "max(0,min(iw-ow,iw*{:.5}-ow/2))",
+        normalized_center.clamp(0.0, 1.0)
+    )
+}
+
+fn build_crop_x_expression(samples: &[(f64, f64)]) -> String {
+    let Some((_, last_center)) = samples.last() else {
+        return "(iw-ow)/2".to_string();
+    };
+    let mut expression = crop_x_for_center(*last_center);
+    for index in (0..samples.len().saturating_sub(1)).rev() {
+        let (start_time, start_center) = samples[index];
+        let (end_time, end_center) = samples[index + 1];
+        let duration = end_time - start_time;
+        if !duration.is_finite() || duration <= 0.0 {
+            continue;
+        }
+        let start_x = crop_x_for_center(start_center);
+        let end_x = crop_x_for_center(end_center);
+        let interpolation = format!(
+            "({start_x}+({end_x}-{start_x})*(t-{start_time:.3})/{duration:.3})"
+        );
+        expression = format!("if(lt(t,{end_time:.3}),{interpolation},{expression})");
+    }
+    expression
+}
+
+#[cfg(feature = "face-tracking")]
+fn face_tracking_crop_expression(
+    input: &Path,
+    candidate: &Candidate,
+    output: &Path,
+    index: usize,
+) -> Result<Option<String>, Box<dyn Error>> {
+    use rsface::detector::{Detector, DetectorConfig};
+    use rsface::haar::bundled::bundled_frontalface_cascade;
+    use rsface::image::codec::read_pgm;
+    use rsface::tracker::{FaceTracker, TrackerConfig};
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct TrackSummary {
+        total_area: f64,
+        observations: Vec<(f64, f64)>,
+    }
+
+    const SAMPLE_INTERVAL: f64 = 2.0;
+    let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
+    if frame_dir.exists() {
+        fs::remove_dir_all(&frame_dir)?;
+    }
+    fs::create_dir_all(&frame_dir)?;
+    let frame_pattern = frame_dir.join("frame_%05d.pgm");
+    let duration = candidate.end - candidate.start;
+    let extraction = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-ss"])
+        .arg(format!("{:.3}", candidate.start))
+        .arg("-i")
+        .arg(input)
+        .arg("-t")
+        .arg(format!("{duration:.3}"))
+        .args([
+            "-vf",
+            "fps=1/2,scale=480:-2:flags=area,format=gray",
+            "-start_number",
+            "0",
+            "-c:v",
+            "pgm",
+            "-f",
+            "image2",
+        ])
+        .arg(&frame_pattern)
+        .output()?;
+    if !extraction.status.success() {
+        let _ = fs::remove_dir_all(&frame_dir);
+        return Err(format!(
+            "FFmpeg could not extract face-tracking frames: {}",
+            String::from_utf8_lossy(&extraction.stderr)
+        )
+        .into());
+    }
+
+    let mut frames = fs::read_dir(&frame_dir)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("pgm"))
+        .collect::<Vec<_>>();
+    frames.sort();
+    if frames.is_empty() {
+        let _ = fs::remove_dir_all(&frame_dir);
+        return Ok(None);
+    }
+
+    let detector = Detector::new(
+        bundled_frontalface_cascade(),
+        DetectorConfig::fast()
+            .with_min_size(24)
+            .with_min_neighbors(2)
+            .with_equalize_hist(true),
+    );
+    let mut tracker = FaceTracker::new(TrackerConfig {
+        max_age: 2,
+        ..TrackerConfig::default()
+    });
+    let mut track_summaries: HashMap<u32, TrackSummary> = HashMap::new();
+    let mut sample_width = 0.0f64;
+
+    for (frame_index, frame_path) in frames.iter().enumerate() {
+        let mut frame_file = File::open(frame_path)?;
+        let frame = read_pgm(&mut frame_file)?;
+        if frame.width() == 0 {
+            continue;
+        }
+        sample_width = frame.width() as f64;
+        let detections = detector.detect(&frame);
+        let tracked = tracker.update(&detections);
+        let timestamp = frame_index as f64 * SAMPLE_INTERVAL;
+        for face in tracked {
+            let area = face.rect.area();
+            if area < 400 {
+                continue;
+            }
+            let center = face.rect.center().0 as f64 / sample_width;
+            let summary = track_summaries.entry(face.id).or_default();
+            summary.total_area += area as f64;
+            summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
+        }
+    }
+    let _ = fs::remove_dir_all(&frame_dir);
+
+    let Some((_, summary)) = track_summaries
+        .into_iter()
+        .max_by(|left, right| {
+            left.1
+                .total_area
+                .partial_cmp(&right.1.total_area)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    else {
+        eprintln!(
+            "[face-tracking] No persistent face was detected in clip {index:02}; using manual crop focus."
+        );
+        return Ok(None);
+    };
+
+    let mut observations = summary.observations;
+    observations.sort_by(|left, right| {
+        left.0
+            .partial_cmp(&right.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let smoothed = observations
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            let start = index.saturating_sub(1);
+            let end = (index + 2).min(observations.len());
+            let window = &observations[start..end];
+            let average =
+                window.iter().map(|sample| sample.1).sum::<f64>() / window.len() as f64;
+            (point.0, average)
+        })
+        .collect::<Vec<_>>();
+    eprintln!(
+        "[face-tracking] Using the dominant face track for clip {index:02} ({} sampled positions).",
+        smoothed.len()
+    );
+    Ok(Some(build_crop_x_expression(&smoothed)))
+}
+
+#[cfg(not(feature = "face-tracking"))]
+fn face_tracking_crop_expression(
+    _input: &Path,
+    _candidate: &Candidate,
+    _output: &Path,
+    _index: usize,
+) -> Result<Option<String>, Box<dyn Error>> {
+    Err("This RustKlap build does not include the optional face-tracking feature. Rebuild with --features face-tracking.".into())
+}
+
 fn output_dimensions(quality: &str, aspect_ratio: &str) -> (u32, u32) {
     let standard = quality == "standard";
     match (aspect_ratio, standard) {
@@ -394,9 +585,14 @@ fn render_clip(
     )?;
 
     let clip_name = format!("clip_{index:02}.mp4");
+    let crop_x = if settings.face_tracking {
+        face_tracking_crop_expression(input, candidate, output, index)?
+            .unwrap_or_else(|| format!("(iw-ow)*{:.2}/100", settings.focus_x))
+    } else {
+        format!("(iw-ow)*{:.2}/100", settings.focus_x)
+    };
     let crop_filter = format!(
-        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{:.2}/100':y='(ih-oh)/2',setsar=1",
-        settings.focus_x
+        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='{crop_x}':y='(ih-oh)/2',setsar=1"
     );
     let subtitle_filter = format!("subtitles={ass_name}");
     let duration = candidate.end - candidate.start;
@@ -645,6 +841,7 @@ OPTIONS:
   --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
   --prompt <text>              Boost windows with matching transcript keywords
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
+  --face-tracking              Track a dominant face for automatic crop framing (CPU-heavy)
   --editable                  Keep clean intermediates for later edits
 
 EXAMPLE:
@@ -661,6 +858,7 @@ NOTES:
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
+  --face-tracking follows a dominant detected face; it is not speaker recognition.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 
@@ -681,6 +879,9 @@ mod caption_tests {
         assert_eq!(output_dimensions("light", "1:1"), (720, 720));
         assert_eq!(output_dimensions("standard", "4:5"), (1080, 1350));
         assert_eq!(output_dimensions("standard", "16:9"), (1920, 1080));
+        assert!(build_crop_x_expression(&[]).contains("(iw-ow)/2"));
+        assert!(build_crop_x_expression(&[(0.0, 0.5)]).contains("iw*0.50000-ow/2"));
+        assert!(build_crop_x_expression(&[(0.0, 0.25), (2.0, 0.75)]).contains("lt(t,2.000)"));
     }
 
     #[test]

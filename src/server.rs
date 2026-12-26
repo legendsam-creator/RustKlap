@@ -297,6 +297,10 @@ fn handle_connection(
                 .map(String::as_str)
                 .unwrap_or("")
                 .trim();
+            let face_tracking = params
+                .get("face_tracking")
+                .map(|value| value == "true")
+                .unwrap_or(false);
             if prompt.chars().count() > 200 {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -339,6 +343,9 @@ fn handle_connection(
                 .arg("--editable");
             if !prompt.is_empty() {
                 command.arg("--prompt").arg(prompt);
+            }
+            if face_tracking {
+                command.arg("--face-tracking");
             }
             let feedback_path = data_dir.join("preferences").join("feedback.tsv");
             if feedback_path.is_file() {
@@ -388,10 +395,11 @@ fn handle_connection(
                     }
                     clips.sort();
                     let body = format!(
-                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"prompt_applied\":{},\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"prompt_applied\":{},\"face_tracking_requested\":{},\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
                         job,
                         aspect_ratio,
                         !prompt.is_empty(),
+                        face_tracking,
                         job,
                         clips.join(","),
                         clips.len()
