@@ -130,7 +130,7 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     let contains_any = |terms: &[&str]| words.iter().any(|word| terms.contains(word));
     let distinct_hook_hits = HOOKS
         .iter()
-        .filter(|term| words.iter().any(|word| word == **term))
+        .filter(|term| words.iter().any(|word| *word == **term))
         .count() as f64;
     let contrast_hits = words
         .iter()
