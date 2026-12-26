@@ -84,12 +84,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         .into());
     }
 
-    let ranked = find_candidates(
-        &cues,
-        duration,
-        options.min_seconds,
-        options.max_seconds,
-    );
+    let ranked = find_candidates(&cues, duration, options.min_seconds, options.max_seconds);
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
         return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
@@ -104,7 +99,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         render_clip(index + 1, candidate, &cues, &input, &output)?;
     }
 
-    println!("\nDone. Files saved in: {}", output.canonicalize()?.display());
+    println!(
+        "\nDone. Files saved in: {}",
+        output.canonicalize()?.display()
+    );
     println!("Review the clips before publishing. RustKlap ranks transcript windows with transparent heuristics; it does not judge factual accuracy or guarantee virality.");
     Ok(())
 }
@@ -186,9 +184,9 @@ fn check_dependencies() -> Result<(), Box<dyn Error>> {
         .status()
     {
         Ok(_) => println!("[OK] whisper-cli (optional; requires a compatible model file)"),
-        Err(_) => println!(
-            "[OPTIONAL] whisper-cli not found; use an existing SRT transcript instead"
-        ),
+        Err(_) => {
+            println!("[OPTIONAL] whisper-cli not found; use an existing SRT transcript instead")
+        }
     }
     Ok(())
 }
@@ -276,7 +274,10 @@ fn render_clip(
 ) -> Result<(), Box<dyn Error>> {
     let caption_name = format!("captions_{index:02}.srt");
     let caption_path = output.join(&caption_name);
-    fs::write(&caption_path, slice_srt(cues, candidate.start, candidate.end))?;
+    fs::write(
+        &caption_path,
+        slice_srt(cues, candidate.start, candidate.end),
+    )?;
 
     let clip_name = format!("clip_{index:02}.mp4");
     let filter = format!(
@@ -354,7 +355,8 @@ fn write_manifest(output: &Path, clips: &[Candidate]) -> Result<(), Box<dyn Erro
 }
 
 fn print_help() {
-    println!(r#"RustKlap — local-first long-video to short-clips
+    println!(
+        r#"RustKlap — local-first long-video to short-clips
 
 USAGE:
   rustklap <input-video> [options]
@@ -378,5 +380,6 @@ REQUIREMENTS:
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   Review timing, framing, captions and rights before publishing.
-"#);
+"#
+    );
 }
