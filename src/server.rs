@@ -147,6 +147,45 @@ fn handle_connection(
                 )?,
             }
         }
+        ("POST", "/api/jobs/delete") => {
+            if content_length != 0 {
+                write_json(&mut reader, 400, "{\"error\":\"Session deletion does not accept a request body\"}")?;
+                return Ok(());
+            }
+            let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
+                return Ok(());
+            };
+            let job_path = data_dir.join("jobs").join(job);
+            match fs::symlink_metadata(&job_path) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Ok(_) => {
+                    write_json(&mut reader, 400, "{\"error\":\"The selected session path is not a directory\"}")?;
+                    return Ok(());
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    write_json(&mut reader, 404, "{\"error\":\"The selected session was not found\"}")?;
+                    return Ok(());
+                }
+                Err(error) => {
+                    write_json(&mut reader, 500, &format!(
+                        "{{\"error\":\"Could not inspect the selected session\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            }
+            match fs::remove_dir_all(&job_path) {
+                Ok(()) => write_json(&mut reader, 200, &format!(
+                    "{{\"ok\":true,\"job\":\"{}\"}}",
+                    json_escape(job)
+                ))?,
+                Err(error) => write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not delete the selected session\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?,
+            }
+        }
         ("POST", "/api/feedback") => {
             let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
                 write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
@@ -823,6 +862,25 @@ fn handle_connection(
 }
 
 
+fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries.flatten().fold(0u64, |total, entry| {
+        let Ok(file_type) = entry.file_type() else {
+            return total;
+        };
+        if file_type.is_file() {
+            total.saturating_add(entry.metadata().map(|metadata| metadata.len()).unwrap_or(0))
+        } else if file_type.is_dir() {
+            total.saturating_add(directory_size(&entry.path()))
+        } else {
+            // Do not follow symlinks when calculating storage usage.
+            total
+        }
+    })
+}
+
 fn read_manifest(path: &Path) -> HashMap<String, (f64, f64, f64, String)> {
     let Ok(contents) = fs::read_to_string(path) else {
         return HashMap::new();
@@ -969,10 +1027,12 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
         } else {
             String::new()
         };
+        let storage_bytes = directory_size(&path);
         jobs_json.push(format!(
-            "{{\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"sequences\":[{}],{manifest_url}\"clips\":[{}]}}",
+            "{{\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"bytes\":{},\"sequences\":[{}],{manifest_url}\"clips\":[{}]}}",
             json_escape(&job),
             aspect_ratio,
+            storage_bytes,
             sequences_json,
             clips.join(",")
         ));
