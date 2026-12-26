@@ -771,6 +771,7 @@
             video.src = payload.url + '?v=' + Date.now();
             video.load();
             card.dataset.clipName = payload.name;
+            title.textContent = payload.name;
             download.href = payload.url;
             download.download = payload.name;
             caption.href = payload.srt_url;
