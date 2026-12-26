@@ -21,6 +21,13 @@ struct Options {
     quality: String,
 }
 
+#[derive(Clone, Copy)]
+struct RenderSettings<'a> {
+    caption_style: &'a str,
+    focus_x: f64,
+    quality: &'a str,
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("\nRustKlap error: {error}");
@@ -102,17 +109,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         selected.len()
     );
     write_manifest(&output, &selected)?;
+    let render_settings = RenderSettings {
+        caption_style: &options.caption_style,
+        focus_x: options.focus_x,
+        quality: &options.quality,
+    };
     for (index, candidate) in selected.iter().enumerate() {
-        render_clip(
-            index + 1,
-            candidate,
-            &cues,
-            &input,
-            &output,
-            &options.caption_style,
-            options.focus_x,
-            &options.quality,
-        )?;
+        render_clip(index + 1, candidate, &cues, &input, &output, render_settings)?;
     }
 
     println!(
@@ -302,11 +305,9 @@ fn render_clip(
     cues: &[Cue],
     input: &Path,
     output: &Path,
-    caption_style: &str,
-    focus_x: f64,
-    quality: &str,
+    settings: RenderSettings<'_>,
 ) -> Result<(), Box<dyn Error>> {
-    let (width, height) = if quality == "standard" {
+    let (width, height) = if settings.quality == "standard" {
         (1080u32, 1920u32)
     } else {
         (720u32, 1280u32)
@@ -322,12 +323,20 @@ fn render_clip(
     let ass_path = output.join(&ass_name);
     fs::write(
         &ass_path,
-        build_ass(cues, candidate.start, candidate.end, caption_style, width, height),
+        build_ass(
+            cues,
+            candidate.start,
+            candidate.end,
+            settings.caption_style,
+            width,
+            height,
+        ),
     )?;
 
     let clip_name = format!("clip_{index:02}.mp4");
     let filter = format!(
-        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{focus_x:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}"
+        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}",
+        settings.focus_x
     );
     let duration = candidate.end - candidate.start;
     let result = Command::new("ffmpeg")
