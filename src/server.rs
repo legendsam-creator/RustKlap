@@ -302,10 +302,20 @@ fn handle_connection(
                 .map(|value| value == "true")
                 .unwrap_or(false);
             let language = params.get("language").map(String::as_str).unwrap_or("en");
+            let hook_title = params
+                .get("hook_title")
+                .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
             if !matches!(language, "en" | "sw") {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
                 write_json(&mut reader, 400, "{\"error\":\"Language must be en (English) or sw (Kiswahili)\"}")?;
+                return Ok(());
+            }
+            if hook_title.chars().count() > 100 {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\"error\":\"Opening title must be 100 characters or fewer\"}")?;
                 return Ok(());
             }
             if prompt.chars().count() > 200 {
@@ -352,6 +362,9 @@ fn handle_connection(
                 .arg("--editable");
             if !prompt.is_empty() {
                 command.arg("--prompt").arg(prompt);
+            }
+            if !hook_title.is_empty() {
+                command.arg("--hook-title").arg(&hook_title);
             }
             if face_tracking {
                 command.arg("--face-tracking");
@@ -474,6 +487,14 @@ fn handle_connection(
                 return Ok(());
             }
             let focus_x = query_float(&params, "focus_x", 50.0, 0.0, 100.0);
+            let hook_title = params
+                .get("hook_title")
+                .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
+            if hook_title.chars().count() > 100 {
+                write_json(&mut reader, 400, "{\"error\":\"Opening title must be 100 characters or fewer\"}")?;
+                return Ok(());
+            }
 
             let output_dir = data_dir.join("jobs").join(job);
             let base_path = output_dir.join(format!("base_{index:02}.mp4"));
@@ -557,7 +578,15 @@ fn handle_connection(
                 }
             };
 
-            let ass = super::build_ass(&edited_cues, 0.0, duration, caption_style, width, height);
+            let ass = super::build_ass(
+                &edited_cues,
+                0.0,
+                duration,
+                caption_style,
+                width,
+                height,
+                &hook_title,
+            );
             fs::write(output_dir.join(&srt_name), &sliced_srt)?;
             fs::write(output_dir.join(&ass_name), ass)?;
             let render_filter = format!("{crop_filter},subtitles={ass_name}");
