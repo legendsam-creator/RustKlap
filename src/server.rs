@@ -1414,7 +1414,7 @@ fn render_split_part(
         .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
         .arg(output_path)
         .output()
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(())
     } else {
