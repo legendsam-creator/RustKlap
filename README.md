@@ -55,7 +55,7 @@ rustklap "interview.mp4" \
   --out "rustklap-output"
 ```
 
-You may also set `CLIPFORGE_WHISPER_MODEL` to the model path and omit `--whisper-model`.
+You may also set `RUSTKLAP_WHISPER_MODEL` to the model path and omit `--whisper-model`.
 
 ## Output
 
