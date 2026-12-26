@@ -81,6 +81,8 @@ curl -fsS -X POST -H "Content-Type: application/octet-stream" \
   >"$tmp_dir/server-result.json"
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
+grep -q '"start_seconds":' "$tmp_dir/server-result.json"
+grep -q '"manifest_url":' "$tmp_dir/server-result.json"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/captions_01.ass" -o "$tmp_dir/server-captions.ass"
 grep -Fq '{\kf' "$tmp_dir/server-captions.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/server-captions.ass"
