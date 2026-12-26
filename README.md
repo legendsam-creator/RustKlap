@@ -1,29 +1,36 @@
 # RustKlap
 
-RustKlap is a lightweight, local-first Rust alternative for turning long videos into short, captioned vertical clips.
+RustKlap is a lightweight, local-first Rust application for turning long videos into short vertical clips.
 
-## MVP status
+## Implemented
 
-The first milestone is a **working command-line pipeline**:
+- Rust CLI for local video processing.
+- Loopback-only browser studio at `http://127.0.0.1:8787`.
+- Sequential batch upload of multiple videos.
+- Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
+- Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
+- Transcript-window highlight ranking and non-overlapping clip selection.
+- 9:16, 1080×1920 MP4 rendering with FFmpeg.
+- Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
+- SRT and ASS caption exports.
+- Manual horizontal crop focus for positioning the subject in vertical output.
+- CSV clip manifest.
+- CircleCI build, tests, lint, and real FFmpeg + local HTTP API smoke tests.
 
-- Read video duration with FFprobe.
-- Accept an existing SubRip (.srt) transcript, or transcribe locally with whisper.cpp.
-- Rank candidate clip windows with transparent transcript heuristics.
-- Select clips with limited overlap.
-- Render 9:16 MP4s with burned-in captions using FFmpeg.
-- Write a CSV manifest containing clip timings, scores, and transcript excerpts.\n- Serve a browser-based upload, progress, preview, and download workflow from a loopback-only local server.
+All media processing is local. The Rust application has no third-party Cargo dependencies and does not send videos to a remote service. The browser server binds to `127.0.0.1` only.
 
-All media processing runs on the user's machine. The Rust application has no third-party Cargo dependencies and does not upload video to a service. The local server binds to `127.0.0.1` only; uploaded source media is streamed to disk and removed from the temporary input folder after processing.
+## Current limitations
 
-This is an early MVP, not a feature-complete Klap replacement. It does not yet provide face-aware reframing, speaker diarization, animated caption themes, scene-aware narrative editing, cloud processing, or social publishing. Ranking is heuristic rather than a trained AI model. Review outputs before publishing.
+This is an early MVP, not a feature-complete Klap replacement. Highlight ranking is a transparent transcript heuristic, not a trained semantic model. Manual crop focus is available, but automatic face tracking is not yet implemented. Speaker diarization, scene-aware narrative assembly, and social publishing are also not included.
 
 ## Requirements
 
-- Rust stable
-- FFmpeg with `ffmpeg`, `ffprobe`, and the subtitles/libass filter available on PATH
-- Optional: `whisper-cli` from whisper.cpp and a compatible local GGML model
+- Rust stable (for source builds).
+- FFmpeg and FFprobe on PATH.
+- FFmpeg's subtitles/libass filter enabled.
+- Optional: `whisper-cli` from whisper.cpp and a compatible local GGML model.
 
-You can skip local transcription by supplying an SRT file generated elsewhere.
+Providing an SRT transcript avoids the need for local transcription.
 
 ## Build
 
@@ -33,9 +40,27 @@ cargo test --all-targets
 cargo build --release
 ```
 
-The executable is `target/release/rustklap` (Windows: `target\\release\\rustklap.exe`).
+Linux/macOS executable: `target/release/rustklap`.
 
-## Browser studio\n\nBuild the application, then start the local studio:\n\n```sh\ncargo build --release\ncargo run --release -- serve\n```\n\nOpen `http://127.0.0.1:8787`. The UI supports direct video upload, optional SRT transcript upload, an optional path to a locally installed whisper.cpp model, clip count and duration settings, upload progress, playback previews, and MP4/SRT downloads. Use `rustklap serve --port 8787 --data rustklap-data` to set the port and data directory explicitly.\n\nFor Windows, run `windows\\run-rustklap-studio.bat` after building the release executable.\n\n## Usage with an existing transcript
+Windows source-build executable: `target/release/rustklap.exe`.
+
+## Start the browser studio
+
+```sh
+cargo run --release -- serve
+```
+
+Open `http://127.0.0.1:8787`.
+
+Optional server settings:
+
+```sh
+rustklap serve --port 8787 --data rustklap-data
+```
+
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme and manual horizontal crop focus.
+
+## CLI with an existing transcript
 
 ```sh
 rustklap "interview.mp4" \
@@ -43,10 +68,16 @@ rustklap "interview.mp4" \
   --count 5 \
   --min-seconds 25 \
   --max-seconds 55 \
+  --caption-style punchy \
+  --focus-x 58 \
   --out "rustklap-output"
 ```
 
-## Usage with local Whisper
+Caption styles: `classic`, `punchy`, `clean`.
+
+Crop focus is a percentage from 0 (left) to 100 (right). It is manual framing, not automatic face tracking.
+
+## Local Whisper
 
 ```sh
 rustklap "interview.mp4" \
@@ -55,26 +86,30 @@ rustklap "interview.mp4" \
   --out "rustklap-output"
 ```
 
-You may also set `RUSTKLAP_WHISPER_MODEL` to the model path and omit `--whisper-model`.
+Alternatively set `RUSTKLAP_WHISPER_MODEL` in the environment.
 
-## Output
+## Windows package
 
-- `clip_01.mp4`, `clip_02.mp4`, ... — selected vertical clips.
-- `captions_01.srt`, ... — caption timelines for each clip.
-- `manifest.csv` — selected time ranges and ranking context.
-- `rustklap-transcript.srt` and temporary audio — created only when local Whisper is used.
+CircleCI builds a Windows x64 executable package at `dist/RustKlap-windows-x64.zip`. The package contains the executable, launcher and prerequisite checker. FFmpeg is not bundled and must be installed separately and available on PATH. The package is portable, but not a fully self-contained media runtime.
+
+## Output files
+
+- `clip_01.mp4`, `clip_02.mp4`, ... — vertical clips.
+- `captions_01.srt`, ... — conventional subtitles.
+- `captions_01.ass`, ... — styled karaoke subtitles.
+- `manifest.csv` — clip time ranges, scores and transcript excerpts.
 
 ## CI
 
-CircleCI is the supported CI provider. The workflow lives in `.circleci/config.yml` and runs formatting, tests, linting, a release build, and a CLI smoke check. No GitHub Actions workflow is used.
+CircleCI is the supported CI provider. Configuration lives in `.circleci/config.yml`. It runs formatting, unit tests, Clippy, Linux release build, media/API integration smoke tests, and Windows x64 cross-compilation/package creation. No GitHub Actions workflow is used.
 
 ## Roadmap
 
-1. Core clip-generation CLI and CI baseline.
-2. Lightweight local browser interface for upload, progress, preview, and export.
-3. Better clip ranking and configurable caption styling.
-4. Optional face-aware reframing and locally accelerated transcription.
-5. Packaging for Windows and Linux.
+1. Replace heuristic scoring with a better local semantic highlight ranker.
+2. Add optional model-backed face detection and subject tracking.
+3. Improve scene-boundary-aware clip selection and speaker-aware framing.
+4. Add project-level editing, clip reorder/trim controls and more caption templates.
+5. Add native Windows runtime packaging with bundled FFmpeg and release-signing.
 
 ## License
 
