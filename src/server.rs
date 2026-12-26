@@ -604,7 +604,7 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
             .unwrap_or(0);
         directories.push((modified, job, entry.path()));
     }
-    directories.sort_by(|left, right| right.0.cmp(&left.0));
+    directories.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     directories.truncate(20);
 
     let mut jobs_json = Vec::new();
