@@ -309,7 +309,7 @@
         if (result.manifest_url) {
           const manifest = document.createElement('a');
           manifest.href = result.manifest_url;
-          manifest.download = 'manifest_' + sourceName.replace(/\\.[^.]+$/, '').replace(/[^a-z0-9_-]/gi, '_') + '.csv';
+          manifest.download = 'manifest_' + sourceName.replace(/\.[^.]+$/, '').replace(/[^a-z0-9_-]/gi, '_') + '.csv';
           manifest.textContent = 'Download ranking manifest';
           group.append(manifest);
         }
@@ -341,7 +341,7 @@
         download.download = clip.name;
         download.textContent = 'Download MP4';
         const caption = document.createElement('a');
-        caption.href = clip.url.replace(/clip_\\d+\\.mp4$/, clip.name.replace('clip_','captions_').replace('.mp4','.srt'));
+        caption.href = clip.url.replace(/clip_\d+\.mp4$/, clip.name.replace('clip_','captions_').replace('.mp4','.srt'));
         caption.textContent = 'Caption file';
         caption.download = caption.href.split('/').pop();
         actions.append(download, caption);
