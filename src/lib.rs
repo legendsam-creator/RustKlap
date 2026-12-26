@@ -388,8 +388,8 @@ fn score_highlight_window(
     let closing_gap = (end - last.end).max(0.0);
     let clipped_start = first.start < start - 0.25;
     let clipped_end = last.end > end + 0.25;
-    let boundary_penalty = (opening_gap - 1.5).max(0.0).min(3.0) * 0.8
-        + (closing_gap - 1.8).max(0.0).min(3.0) * 0.7
+    let boundary_penalty = (opening_gap - 1.5).clamp(0.0, 3.0) * 0.8
+        + (closing_gap - 1.8).clamp(0.0, 3.0) * 0.7
         + (clipped_start as u8 as f64) * 1.5
         + (clipped_end as u8 as f64) * 1.5;
 
@@ -834,12 +834,12 @@ mod tests {
 
     #[test]
     fn structured_ranker_rewards_a_temporal_hook_development_payoff_arc() {
-        let strong = vec![
+        let strong = [
             Cue { start: 1.0, end: 4.0, text: "Why do most solar batteries fail?".to_string() },
             Cue { start: 11.0, end: 15.0, text: "But the real reason is heat, because the cells degrade under high temperatures.".to_string() },
             Cue { start: 24.0, end: 28.0, text: "The answer is insulation; this solution can improve battery life.".to_string() },
         ];
-        let weak = vec![
+        let weak = [
             Cue { start: 1.0, end: 4.0, text: "Today we are discussing a topic.".to_string() },
             Cue { start: 11.0, end: 15.0, text: "We will continue with some more information.".to_string() },
             Cue { start: 24.0, end: 28.0, text: "That is what we wanted to talk about today.".to_string() },
@@ -854,7 +854,7 @@ mod tests {
 
     #[test]
     fn structured_ranker_recognizes_kiswahili_story_phases() {
-        let cues = vec![
+        let cues = [
             Cue { start: 1.0, end: 4.0, text: "Kwa nini betri nyingi hushindwa?".to_string() },
             Cue { start: 11.0, end: 15.0, text: "Lakini sababu kuu ni joto, kwa sababu seli huharibika.".to_string() },
             Cue { start: 24.0, end: 28.0, text: "Suluhisho ni kuhifadhi betri vizuri; hatimaye maisha yake yanaongezeka.".to_string() },
