@@ -15,6 +15,13 @@ pub struct Candidate {
     pub excerpt: String,
 }
 
+/// A local user rating represented only by normalized transcript keywords.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedbackExample {
+    pub positive: bool,
+    pub terms: Vec<String>,
+}
+
 fn parse_timestamp(input: &str) -> Option<f64> {
     let value = input.trim().replace(',', ".");
     let mut parts = value.split(':');
@@ -231,12 +238,13 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
 }
 
 /// Rank transcript windows, optionally preferring transcript language matching a topic prompt.
-pub fn find_candidates_with_prompt(
+pub fn find_candidates_with_preferences(
     cues: &[Cue],
     media_duration: f64,
     min_seconds: f64,
     max_seconds: f64,
     prompt: &str,
+    feedback: &[FeedbackExample],
 ) -> Vec<Candidate> {
     if cues.is_empty()
         || !media_duration.is_finite()
@@ -290,7 +298,8 @@ pub fn find_candidates_with_prompt(
                 .collect::<Vec<_>>()
                 .join(" ");
             let score = text_score(&text, included.len(), *length)
-                + prompt_relevance_score(&text, prompt);
+                + prompt_relevance_score(&text, prompt)
+                + feedback_relevance_score(&text, feedback);
             let excerpt = text.chars().take(180).collect::<String>();
             candidates.push(Candidate {
                 start,
@@ -305,6 +314,17 @@ pub fn find_candidates_with_prompt(
     candidates
 }
 
+/// Rank transcript windows using an optional topic prompt but no learned preferences.
+pub fn find_candidates_with_prompt(
+    cues: &[Cue],
+    media_duration: f64,
+    min_seconds: f64,
+    max_seconds: f64,
+    prompt: &str,
+) -> Vec<Candidate> {
+    find_candidates_with_preferences(cues, media_duration, min_seconds, max_seconds, prompt, &[])
+}
+
 /// Rank transcript windows without applying topic focus.
 pub fn find_candidates(
     cues: &[Cue],
@@ -312,7 +332,7 @@ pub fn find_candidates(
     min_seconds: f64,
     max_seconds: f64,
 ) -> Vec<Candidate> {
-    find_candidates_with_prompt(cues, media_duration, min_seconds, max_seconds, "")
+    find_candidates_with_preferences(cues, media_duration, min_seconds, max_seconds, "", &[])
 }
 
 /// Score lexical overlap between a prompt and a candidate transcript excerpt.
@@ -361,6 +381,103 @@ fn prompt_relevance_score(text: &str, prompt: &str) -> f64 {
         0.0
     };
     coverage * 18.0 + matches as f64 * 1.25 + phrase_bonus
+}
+
+/// Convert a rating and excerpt into a privacy-minimised feedback record.
+/// Only normalized keywords are stored; original transcript sentences are not.
+pub fn encode_feedback_record(id: &str, positive: bool, text: &str) -> String {
+    let safe_id: String = id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+        .take(80)
+        .collect();
+    format!(
+        "{}\t{}\t{}",
+        safe_id,
+        if positive { "good" } else { "bad" },
+        unique_terms(text).join(" ")
+    )
+}
+
+/// Parse the local tab-separated feedback file.
+pub fn parse_feedback_records(input: &str) -> Vec<FeedbackExample> {
+    input
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let id = fields.next()?;
+            let rating = fields.next()?;
+            let terms = fields.next()?;
+            if id.is_empty() || !matches!(rating, "good" | "bad") {
+                return None;
+            }
+            let terms = unique_terms(terms);
+            if terms.is_empty() {
+                return None;
+            }
+            Some(FeedbackExample {
+                positive: rating == "good",
+                terms,
+            })
+        })
+        .collect()
+}
+
+fn unique_terms(value: &str) -> Vec<String> {
+    const STOP_WORDS: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "best", "by", "clip", "clips",
+        "find", "for", "from", "how", "i", "in", "is", "it", "me", "moments",
+        "of", "on", "or", "part", "show", "that", "the", "this", "to", "video",
+        "was", "were", "what", "when", "where", "which", "who", "with", "you",
+    ];
+    let mut unique = Vec::new();
+    let normalized = value.to_lowercase();
+    for word in normalized
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| word.chars().count() > 2 && !STOP_WORDS.contains(word))
+    {
+        if !unique.iter().any(|seen| seen == word) {
+            unique.push(word.to_string());
+        }
+    }
+    // Store a bag of keywords, not reconstructable transcript word order.
+    unique.sort_unstable();
+    unique.truncate(24);
+    unique
+}
+
+/// Lightweight Bernoulli Naive Bayes adjustment from local clip ratings.
+/// It remains inactive until at least two positive and two negative examples exist.
+pub fn feedback_relevance_score(text: &str, examples: &[FeedbackExample]) -> f64 {
+    let positive: Vec<&FeedbackExample> = examples.iter().filter(|item| item.positive).collect();
+    let negative: Vec<&FeedbackExample> = examples.iter().filter(|item| !item.positive).collect();
+    if positive.len() < 2 || negative.len() < 2 {
+        return 0.0;
+    }
+    let terms = unique_terms(text);
+    if terms.is_empty() {
+        return 0.0;
+    }
+
+    let mut total = 0.0;
+    for term in &terms {
+        let positive_hits = positive
+            .iter()
+            .filter(|item| item.terms.iter().any(|word| word == term))
+            .count();
+        let negative_hits = negative
+            .iter()
+            .filter(|item| item.terms.iter().any(|word| word == term))
+            .count();
+        let positive_odds = ((positive_hits + 1) as f64
+            / (positive.len() - positive_hits + 1) as f64)
+            .ln();
+        let negative_odds = ((negative_hits + 1) as f64
+            / (negative.len() - negative_hits + 1) as f64)
+            .ln();
+        total += positive_odds - negative_odds;
+    }
+    ((total / terms.len() as f64) * 2.0).clamp(-4.0, 4.0)
 }
 
 /// Choose the highest-scoring windows while limiting overlap between clips.
@@ -486,6 +603,32 @@ mod tests {
         assert!(score > 20.0);
         assert_eq!(prompt_relevance_score(text, ""), 0.0);
         assert_eq!(prompt_relevance_score(text, "find the best clips"), 0.0);
+    }
+
+    #[test]
+    fn local_feedback_ranker_learns_positive_and_negative_keywords() {
+        let examples = parse_feedback_records(
+            "one\tgood\tsolar battery storage\n             two\tgood\tsolar power design\n             three\tbad\tcelebrity gossip updates\n             four\tbad\tfootball gossip scores\n",
+        );
+        assert_eq!(examples.len(), 4);
+        let favoured = feedback_relevance_score("solar battery design", &examples);
+        let rejected = feedback_relevance_score("celebrity gossip", &examples);
+        assert!(favoured > rejected);
+        assert_eq!(feedback_relevance_score("solar battery", &examples[..3]), 0.0);
+    }
+
+    #[test]
+    fn feedback_records_store_keywords_not_full_sentences() {
+        let line = encode_feedback_record(
+            "job-1-clip-02",
+            true,
+            "The surprising solar battery result!",
+        );
+        assert!(line.starts_with("job-1-clip-02\tgood\t"));
+        assert!(!line.contains("surprising solar battery result"));
+        let parsed = parse_feedback_records(&line);
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed[0].terms.contains(&"battery".to_string()));
     }
 
     #[test]

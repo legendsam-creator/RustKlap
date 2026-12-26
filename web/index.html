@@ -74,6 +74,11 @@
     .source-group a{color:#e4c579;text-decoration:none;font-size:11px}
     .clip-actions{display:flex;gap:8px;margin-top:10px}
     .clip-actions a{flex:1;text-align:center;text-decoration:none;font-size:11px;border:1px solid #393c43;border-radius:8px;padding:8px;color:#e4c579}
+    .clip-rating{display:flex;gap:8px;margin-top:9px}
+    .clip-rating button{flex:1;border:1px solid #3a3d45;border-radius:8px;padding:8px;background:#15171c;color:#c9cbd0;font-size:10px;cursor:pointer}
+    .clip-rating button:hover{border-color:#a8874d;color:#f0d08e}
+    .clip-rating button:disabled{opacity:.45;cursor:wait}
+    .clip-rating-status{font-size:10px;color:#858a94;margin-top:6px;min-height:14px}
     .clip-editor{margin-top:12px;border-top:1px solid #292c32;padding-top:10px}
     .clip-editor summary{cursor:pointer;color:#e4c579;font-size:11px;font-weight:700}
     .clip-editor p{color:#858a94;font-size:10px;line-height:1.5;margin:8px 0}
@@ -388,6 +393,46 @@
         caption.textContent = 'Caption file';
         caption.download = caption.href.split('/').pop();
         actions.append(download, caption);
+        const ratingRow = document.createElement('div');
+        ratingRow.className = 'clip-rating';
+        const goodButton = document.createElement('button');
+        goodButton.type = 'button';
+        goodButton.textContent = '✓ Good match';
+        const badButton = document.createElement('button');
+        badButton.type = 'button';
+        badButton.textContent = 'Not useful';
+        const ratingStatus = document.createElement('div');
+        ratingStatus.className = 'clip-rating-status';
+        const submitRating = async rating => {
+          goodButton.disabled = true;
+          badButton.disabled = true;
+          ratingStatus.textContent = 'Saving local preference…';
+          try {
+            const query = new URLSearchParams({
+              job: result.job,
+              clip: clip.name,
+              rating
+            });
+            const response = await fetch('/api/feedback?' + query.toString(), {method:'POST'});
+            const payload = await response.json().catch(() => ({error:'Invalid response from local feedback store'}));
+            if (!response.ok) throw new Error(payload.error || 'Could not save this rating');
+            const state = payload.learning_active
+              ? 'Local clip ranking has enough examples and is now adapting.'
+              : 'Saved on this computer. Add more positive and negative ratings to activate learning (' +
+                payload.positive_examples + ' good, ' + payload.negative_examples + ' not useful).';
+            ratingStatus.textContent = rating === 'good'
+              ? 'Marked useful. ' + state
+              : 'Marked not useful. ' + state;
+          } catch (error) {
+            ratingStatus.textContent = error.message;
+          } finally {
+            goodButton.disabled = false;
+            badButton.disabled = false;
+          }
+        };
+        goodButton.addEventListener('click', () => submitRating('good'));
+        badButton.addEventListener('click', () => submitRating('bad'));
+        ratingRow.append(goodButton, badButton);
         const editor = document.createElement('details');
         editor.className = 'clip-editor';
         const editorSummary = document.createElement('summary');
@@ -499,7 +544,7 @@
           }
         });
         editor.append(editorSummary, editorHelp, editorFields, styleLabel, srtLabel, saveEdit, editStatus);
-        meta.append(title, details, excerpt, actions, editor);
+        meta.append(title, details, excerpt, actions, ratingRow, ratingStatus, editor);
         card.append(video, meta);
         $('clips').append(card);
         total += 1;

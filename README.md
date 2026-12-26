@@ -11,6 +11,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
 - Transcript-window highlight ranking and non-overlapping clip selection.
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
+- Local feedback ranker: mark clips useful or not useful; after at least two examples of each, a small keyword model adjusts future selections. Feedback stores sorted, normalized keywords only, not transcript sentences.
 - FFmpeg MP4 rendering in 9:16, 1:1, 4:5 or 16:9 layouts, with lightweight and standard resolution profiles.
 - Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
 - SRT and ASS caption exports.
@@ -24,7 +25,7 @@ All media processing is local. The Rust application has no third-party Cargo dep
 
 ## Current limitations
 
-This is an early MVP, not a feature-complete Klap replacement. Highlight ranking is a transparent transcript heuristic with optional transcript-keyword focus, not a trained semantic model. Manual crop focus is available, but automatic face tracking is not yet implemented. Speaker diarization, scene-aware narrative assembly, multi-layout reframing and social publishing are also not included.
+This is an early MVP, not a feature-complete Klap replacement. Highlight ranking starts with transparent transcript heuristics and optional topic-keyword focus. The local feedback adjustment is a small keyword-based classifier, not a semantic model or a guarantee of viral performance. Manual crop focus is available, but automatic face tracking is not yet implemented. Speaker diarization, scene-aware narrative assembly, multi-layout reframing and social publishing are also not included.
 
 ## Requirements
 
@@ -61,7 +62,7 @@ Optional server settings:
 rustklap serve --port 8787 --data rustklap-data
 ```
 
-The studio indexes the 20 most recent completed sessions from its local jobs directory; reopen one after restarting the browser to continue edits. Sessions and exports remain on this computer.
+The studio indexes the 20 most recent completed sessions from its local jobs directory; reopen one after restarting the browser to continue edits. Sessions and exports remain on this computer. Rate each clip as useful or not useful to personalize later rankings. The feedback file at `rustklap-data/preferences/feedback.tsv` stores only normalized, sorted keywords and one rating per clip. Ranking adaptation activates after at least two positive and two negative examples. Delete that file to reset the local feedback model.
 
 The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, optional topic prompt (keyword overlap against the transcript), clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean caption-free vertical intermediate for every selected clip, allowing the transcript editor to change cue text/timing and trim in/out points without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
@@ -84,6 +85,8 @@ rustklap "interview.mp4" \
 Caption styles: `classic`, `punchy`, `clean`.
 
 The optional `--prompt` boosts clip candidates containing the requested keywords. Generic words such as “find”, “best” and “clips” are ignored. It does not understand synonyms or natural-language intent; inspect selected clips before publishing.
+
+Use `--feedback-file "rustklap-data/preferences/feedback.tsv"` to apply local clip ratings from the browser studio. The feedback model is inactive until it has at least two positive and two negative examples; it then adds a bounded keyword-based score to future candidate rankings.
 
 Crop focus is a percentage from 0 (left) to 100 (right). It is manual framing, not automatic face tracking. The default `light` profile renders 720×1280 to reduce the pixel workload; use `--quality standard` for 1080×1920.
 

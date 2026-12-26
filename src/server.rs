@@ -147,6 +147,67 @@ fn handle_connection(
                 )?,
             }
         }
+        ("POST", "/api/feedback") => {
+            let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
+                return Ok(());
+            };
+            let Some(clip_name) = params.get("clip").map(String::as_str) else {
+                write_json(&mut reader, 400, "{\"error\":\"A clip name is required\"}")?;
+                return Ok(());
+            };
+            let Some(index) = clip_index_from_name(clip_name) else {
+                write_json(&mut reader, 400, "{\"error\":\"Only original clip_01.mp4 style names can be rated\"}")?;
+                return Ok(());
+            };
+            let rating = params.get("rating").map(String::as_str).unwrap_or("");
+            let positive = match rating {
+                "good" => true,
+                "bad" => false,
+                _ => {
+                    write_json(&mut reader, 400, "{\"error\":\"Rating must be good or bad\"}")?;
+                    return Ok(());
+                }
+            };
+            let job_dir = data_dir.join("jobs").join(job);
+            if !job_dir.join(clip_name).is_file() {
+                write_json(&mut reader, 404, "{\"error\":\"The selected clip does not exist\"}")?;
+                return Ok(());
+            }
+            let manifest = read_manifest(&job_dir.join("manifest.csv"));
+            let Some((_, _, _, excerpt)) = manifest.get(clip_name) else {
+                write_json(&mut reader, 422, "{\"error\":\"This clip has no transcript excerpt to learn from\"}")?;
+                return Ok(());
+            };
+            if excerpt.trim().is_empty() {
+                write_json(&mut reader, 422, "{\"error\":\"This clip has no transcript excerpt to learn from\"}")?;
+                return Ok(());
+            }
+
+            let record_id = format!("{job}-clip-{index:02}");
+            let record = rustklap::encode_feedback_record(&record_id, positive, excerpt);
+            let preferences_dir = data_dir.join("preferences");
+            fs::create_dir_all(&preferences_dir)?;
+            let feedback_path = preferences_dir.join("feedback.tsv");
+            let existing = fs::read_to_string(&feedback_path).unwrap_or_default();
+            let updated = replace_feedback_record(&existing, &record_id, &record);
+            fs::write(&feedback_path, &updated)?;
+            let example_count = rustklap::parse_feedback_records(&updated).len();
+            let good_count = rustklap::parse_feedback_records(&updated)
+                .iter()
+                .filter(|example| example.positive)
+                .count();
+            let bad_count = example_count - good_count;
+            let body = format!(
+                "{{\"ok\":true,\"rating\":\"{}\",\"examples\":{},\"positive_examples\":{},\"negative_examples\":{},\"learning_active\":{}}}",
+                rating,
+                example_count,
+                good_count,
+                bad_count,
+                good_count >= 2 && bad_count >= 2
+            );
+            write_json(&mut reader, 200, &body)?;
+        }
         ("POST", "/api/transcript") => {
             if content_length == 0 || content_length > MAX_TRANSCRIPT_BYTES {
                 write_json(&mut reader, 413, "{\"error\":\"Transcript must be between 1 byte and 10 MB\"}")?;
@@ -278,6 +339,10 @@ fn handle_connection(
                 .arg("--editable");
             if !prompt.is_empty() {
                 command.arg("--prompt").arg(prompt);
+            }
+            let feedback_path = data_dir.join("preferences").join("feedback.tsv");
+            if feedback_path.is_file() {
+                command.arg("--feedback-file").arg(&feedback_path);
             }
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
@@ -672,6 +737,19 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
     Ok(format!("{{\"jobs\":[{}]}}", jobs_json.join(",")))
 }
 
+fn replace_feedback_record(existing: &str, record_id: &str, replacement: &str) -> String {
+    let mut output = String::new();
+    for line in existing.lines() {
+        if line.split('\t').next() != Some(record_id) && !line.trim().is_empty() {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    output.push_str(replacement);
+    output.push('\n');
+    output
+}
+
 fn infer_aspect_ratio(width: u32, height: u32) -> &'static str {
     if height == 0 {
         return "9:16";
@@ -940,6 +1018,20 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert!(!safe_filename("../clip.mp4"));
         assert!(!safe_filename("folder\\clip.mp4"));
         assert!(safe_filename("clip_01.mp4"));
+    }
+
+    #[test]
+    fn feedback_replaces_a_clip_rating_instead_of_duplicating_it() {
+        let existing = "job-clip-01\tgood\tsolar battery\njob-clip-02\tbad\tfootball scores\n";
+        let updated = replace_feedback_record(
+            existing,
+            "job-clip-01",
+            "job-clip-01\tbad\tsolar battery",
+        );
+        assert_eq!(updated.lines().count(), 2);
+        assert_eq!(updated.matches("job-clip-01").count(), 1);
+        assert!(updated.contains("job-clip-01\tbad\tsolar battery"));
+        assert!(updated.contains("job-clip-02\tbad\tfootball scores"));
     }
 
     #[test]

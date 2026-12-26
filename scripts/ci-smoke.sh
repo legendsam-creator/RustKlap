@@ -60,6 +60,18 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --out "$tmp_dir/square-output"
 test -s "$tmp_dir/square-output/clip_01.mp4"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/square-output/clip_01.mp4")" = "720x720"
+cat > "$tmp_dir/feedback.tsv" <<'FEEDBACK'
+good-one	good	solar battery energy
+good-two	good	solar battery design
+bad-one	bad	celebrity gossip updates
+bad-two	bad	football gossip scores
+FEEDBACK
+cargo run --release --locked -- "$tmp_dir/source.mp4" \
+  --transcript "$tmp_dir/source.srt" \
+  --count 1 --min-seconds 10 --max-seconds 12 \
+  --feedback-file "$tmp_dir/feedback.tsv" \
+  --out "$tmp_dir/feedback-output"
+test -s "$tmp_dir/feedback-output/clip_01.mp4"
 
 ./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
 server_pid=$!
@@ -93,6 +105,13 @@ grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
 grep -q '"start_seconds":' "$tmp_dir/server-result.json"
 grep -q '"manifest_url":' "$tmp_dir/server-result.json"
 grep -q '"prompt_applied":true' "$tmp_dir/server-result.json"
+curl -fsS -X POST "http://127.0.0.1:18787/api/feedback?job=ci-smoke&clip=clip_01.mp4&rating=good" >"$tmp_dir/feedback-good.json"
+grep -q '"rating":"good"' "$tmp_dir/feedback-good.json"
+test -s "$tmp_dir/server-data/preferences/feedback.tsv"
+curl -fsS -X POST "http://127.0.0.1:18787/api/feedback?job=ci-smoke&clip=clip_01.mp4&rating=bad" >"$tmp_dir/feedback-bad.json"
+grep -q '"rating":"bad"' "$tmp_dir/feedback-bad.json"
+test "$(grep -c '^ci-smoke-clip-01[[:space:]]' "$tmp_dir/server-data/preferences/feedback.tsv")" = "1"
+grep -q '^ci-smoke-clip-01[[:space:]]bad[[:space:]]' "$tmp_dir/server-data/preferences/feedback.tsv"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/captions_01.ass" -o "$tmp_dir/server-captions.ass"
 grep -Fq '{\kf' "$tmp_dir/server-captions.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/server-captions.ass"

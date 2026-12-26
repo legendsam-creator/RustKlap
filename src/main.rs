@@ -1,4 +1,7 @@
-use rustklap::{choose_non_overlapping, find_candidates_with_prompt, parse_srt, slice_srt, Candidate, Cue};
+use rustklap::{
+    choose_non_overlapping, find_candidates_with_preferences, parse_feedback_records, parse_srt,
+    slice_srt, Candidate, Cue,
+};
 use std::env;
 use std::error::Error;
 use std::ffi::OsStr;
@@ -21,6 +24,7 @@ struct Options {
     quality: String,
     aspect_ratio: String,
     prompt: String,
+    feedback_file: Option<PathBuf>,
     keep_editable: bool,
 }
 
@@ -102,12 +106,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         .into());
     }
 
-    let ranked = find_candidates_with_prompt(
+    let feedback_text = options
+        .feedback_file
+        .as_deref()
+        .map(fs::read_to_string)
+        .transpose()?
+        .unwrap_or_default();
+    let feedback = parse_feedback_records(&feedback_text);
+    let ranked = find_candidates_with_preferences(
         &cues,
         duration,
         options.min_seconds,
         options.max_seconds,
         &options.prompt,
+        &feedback,
     );
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
@@ -164,6 +176,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         quality: "light".to_string(),
         aspect_ratio: "9:16".to_string(),
         prompt: String::new(),
+        feedback_file: None,
         keep_editable: false,
     };
 
@@ -190,6 +203,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--quality" => options.quality = value.to_ascii_lowercase(),
             "--aspect-ratio" => options.aspect_ratio = value.to_string(),
             "--prompt" => options.prompt = value.to_string(),
+            "--feedback-file" => options.feedback_file = Some(PathBuf::from(value)),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -630,6 +644,7 @@ OPTIONS:
   --quality <name>            light (720p, default) or standard (1080p)
   --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
   --prompt <text>              Boost windows with matching transcript keywords
+  --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
   --editable                  Keep clean intermediates for later edits
 
 EXAMPLE:
@@ -645,6 +660,7 @@ NOTES:
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
+  --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 
