@@ -19,7 +19,8 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Manual horizontal crop focus for positioning the subject in vertical output.
 - Optional local dominant-face tracking: a bundled Haar cascade samples the video and smooths crop movement without requiring a separate model download.
 - CSV clip manifest with timestamps, score and transcript excerpt.
-- Browser transcript editor: change SRT text/timing, set clip in/out points, and render additional MP4 revisions from clean intermediates.
+- Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, and render additional MP4 revisions from clean intermediates.
+- Clip sequencing: drag clips into order, include/exclude them, and export one local MP4 from compatible clips in a session.
 - Local session history: reopen any of the 20 most recent completed jobs after refreshing or restarting the studio.
 - CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route + face-tracking smoke tests.
 
