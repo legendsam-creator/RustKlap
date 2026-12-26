@@ -77,6 +77,38 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --out "$tmp_dir/feedback-output"
 test -s "$tmp_dir/feedback-output/clip_01.mp4"
 
+# Verify actual FFmpeg scene-cut detection on a deliberately hard-cut two-scene video.
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i "color=c=black:size=640x360:rate=24:duration=5" \
+  -f lavfi -i "color=c=white:size=640x360:rate=24:duration=5" \
+  -filter_complex "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]" \
+  -map "[v]" -an -c:v libx264 -preset ultrafast "$tmp_dir/scene-source.mp4"
+cat > "$tmp_dir/scene-source.srt" <<'SRT'
+1
+00:00:00,000 --> 00:00:02,500
+Kwa nini jambo hili hufanya kazi?
+
+2
+00:00:02,500 --> 00:00:05,000
+Lakini matokeo yanabadilika ghafla.
+
+3
+00:00:05,000 --> 00:00:07,500
+Hii ndiyo sababu suluhisho linafanya kazi.
+
+4
+00:00:07,500 --> 00:00:10,000
+Hatimaye tunapata matokeo bora.
+SRT
+./target/release/rustklap "$tmp_dir/scene-source.mp4" \
+  --transcript "$tmp_dir/scene-source.srt" \
+  --count 1 --min-seconds 5 --max-seconds 8 \
+  --scene-aware --out "$tmp_dir/scene-output" \
+  >"$tmp_dir/scene-aware.log" 2>&1
+grep -Eq 'Scene-aware scan detected [1-9][0-9]* potential scene boundaries' "$tmp_dir/scene-aware.log"
+test -s "$tmp_dir/scene-output/clip_01.mp4"
+
+
 ./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
 server_pid=$!
 ready=0
