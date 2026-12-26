@@ -189,4 +189,4 @@ grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
 grep -q '"aspect_ratio":"9:16"' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"clip_01.mp4"' "$tmp_dir/saved-sessions.json"
 
-echo "RustKlap CLI, local browser API, editing and saved-session smoke tests passed."
+echo "RustKlap CLI, bilingual UI/API, editing, sequence export and saved-session smoke tests passed."

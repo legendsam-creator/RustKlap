@@ -31,10 +31,14 @@ Temporary source video and transcript uploads are removed after each render. Fin
 clips are stored in the rustklap-data folder beside the executable.
 
 Whisper transcription is optional. Install whisper.cpp separately and enter the
-local model file path in the studio, or provide an SRT transcript.
+local model file path in the studio, or provide an SRT transcript. English is the
+default; Kiswahili needs a multilingual model (not an English-only model).
 
-This is an early MVP. Highlight selection is heuristic, crop focus is manual, and
-automatic face tracking is not yet included.
+RustKlap currently provides English and Kiswahili-first UI/transcription selection,
+transcript-based clip ranking, karaoke captions, optional opening title overlays,
+per-clip transcript/trim/reframe edits, clip ordering and local sequence export.
+Ranking is heuristic, face tracking is experimental and does not detect the active
+speaker. Other languages and social publishing are not included in this release.
 TXT
 
 for dll in libgcc_s_seh-1.dll libwinpthread-1.dll; do
