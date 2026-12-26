@@ -667,6 +667,145 @@ fn handle_connection(
                 }
             }
         }
+
+        ("POST", "/api/sequence") => {
+            if content_length == 0 || content_length > 4096 {
+                write_json(&mut reader, 413, "{\"error\":\"Select between 2 and 30 clips for a sequence\"}")?;
+                return Ok(());
+            }
+            let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
+                return Ok(());
+            };
+            let mut body = Vec::with_capacity(content_length as usize);
+            let copied = (&mut reader).take(content_length).read_to_end(&mut body)?;
+            if copied as u64 != content_length {
+                write_json(&mut reader, 400, "{\"error\":\"Sequence request ended unexpectedly\"}")?;
+                return Ok(());
+            }
+            let request = match String::from_utf8(body) {
+                Ok(value) => value,
+                Err(_) => {
+                    write_json(&mut reader, 400, "{\"error\":\"Clip order must be UTF-8 text\"}")?;
+                    return Ok(());
+                }
+            };
+            let names: Vec<&str> = request.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
+            if !(2..=30).contains(&names.len()) {
+                write_json(&mut reader, 422, "{\"error\":\"Choose at least two and no more than 30 clips\"}")?;
+                return Ok(());
+            }
+            for (index, name) in names.iter().enumerate() {
+                if !valid_rendered_clip_filename(name) {
+                    write_json(&mut reader, 400, "{\"error\":\"The sequence contains an invalid clip filename\"}")?;
+                    return Ok(());
+                }
+                if names[..index].contains(name) {
+                    write_json(&mut reader, 422, "{\"error\":\"A clip cannot appear twice in one sequence\"}")?;
+                    return Ok(());
+                }
+            }
+
+            let output_dir = data_dir.join("jobs").join(job);
+            let mut expected_dimensions: Option<(u32, u32)> = None;
+            let mut expected_audio: Option<bool> = None;
+            for name in &names {
+                let clip_path = output_dir.join(name);
+                if !clip_path.is_file() {
+                    write_json(&mut reader, 404, "{\"error\":\"One of the selected clips no longer exists\"}")?;
+                    return Ok(());
+                }
+                let dimensions = match probe_dimensions(&clip_path) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        write_json(&mut reader, 422, &format!(
+                            "{{\"error\":\"Could not inspect a selected clip\",\"details\":\"{}\"}}",
+                            json_escape(&error.to_string())
+                        ))?;
+                        return Ok(());
+                    }
+                };
+                let has_audio = match probe_has_audio(&clip_path) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        write_json(&mut reader, 422, &format!(
+                            "{{\"error\":\"Could not inspect clip audio\",\"details\":\"{}\"}}",
+                            json_escape(&error.to_string())
+                        ))?;
+                        return Ok(());
+                    }
+                };
+                if expected_dimensions.is_some_and(|value| value != dimensions)
+                    || expected_audio.is_some_and(|value| value != has_audio)
+                {
+                    write_json(&mut reader, 422, "{\"error\":\"Selected clips must use the same output dimensions and audio layout. Re-render them with matching settings before exporting the sequence.\"}")?;
+                    return Ok(());
+                }
+                expected_dimensions = Some(dimensions);
+                expected_audio = Some(has_audio);
+            }
+
+            let mut revision = 1usize;
+            let (output_name, temporary_name, list_name) = loop {
+                let output = format!("sequence_{revision:02}.mp4");
+                let temporary = format!("sequence_{revision:02}.tmp.mp4");
+                let list = format!("sequence_{revision:02}.concat.txt");
+                if !output_dir.join(&output).exists() {
+                    break (output, temporary, list);
+                }
+                revision += 1;
+                if revision > 999 {
+                    write_json(&mut reader, 409, "{\"error\":\"This session has reached the maximum sequence revision count\"}")?;
+                    return Ok(());
+                }
+            };
+            let concat_list = names.iter().map(|name| format!("file '{name}'\n")).collect::<String>();
+            fs::write(output_dir.join(&list_name), concat_list)?;
+            let render = Command::new("ffmpeg")
+                .current_dir(&output_dir)
+                .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "concat", "-safe", "0", "-i"])
+                .arg(&list_name)
+                .args(["-c", "copy", "-movflags", "+faststart"])
+                .arg(&temporary_name)
+                .output();
+            match render {
+                Ok(output) if output.status.success() => {
+                    let final_path = output_dir.join(&output_name);
+                    if let Err(error) = fs::rename(output_dir.join(&temporary_name), &final_path) {
+                        let _ = fs::remove_file(output_dir.join(&temporary_name));
+                        let _ = fs::remove_file(output_dir.join(&list_name));
+                        write_json(&mut reader, 500, &format!(
+                            "{{\"error\":\"Could not finalize the sequence export\",\"details\":\"{}\"}}",
+                            json_escape(&error.to_string())
+                        ))?;
+                        return Ok(());
+                    }
+                    let _ = fs::remove_file(output_dir.join(&list_name));
+                    let (width, height) = expected_dimensions.unwrap_or((0, 0));
+                    let response = format!(
+                        "{{\"ok\":true,\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"clip_count\":{},\"width\":{},\"height\":{}}}",
+                        output_name, job, output_name, names.len(), width, height
+                    );
+                    write_json(&mut reader, 200, &response)?;
+                }
+                Ok(output) => {
+                    let _ = fs::remove_file(output_dir.join(&temporary_name));
+                    let _ = fs::remove_file(output_dir.join(&list_name));
+                    write_json(&mut reader, 422, &format!(
+                        "{{\"error\":\"FFmpeg could not assemble the selected sequence\",\"details\":\"{}\"}}",
+                        json_escape(&String::from_utf8_lossy(&output.stderr).chars().take(1200).collect::<String>())
+                    ))?;
+                }
+                Err(error) => {
+                    let _ = fs::remove_file(output_dir.join(&temporary_name));
+                    let _ = fs::remove_file(output_dir.join(&list_name));
+                    write_json(&mut reader, 500, &format!(
+                        "{{\"error\":\"Could not start FFmpeg for sequence export\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                }
+            }
+        }
         ("GET", path) if path.starts_with("/media/") => {
             serve_media(&mut reader, data_dir, path)?;
         }
@@ -837,6 +976,51 @@ fn clip_index_from_name(value: &str) -> Option<usize> {
     }
     let index = digits.parse::<usize>().ok()?;
     (1..=30).contains(&index).then_some(index)
+}
+
+fn valid_rendered_clip_filename(value: &str) -> bool {
+    if !safe_filename(value) {
+        return false;
+    }
+    let Some(stem) = value.strip_suffix(".mp4") else {
+        return false;
+    };
+    let parts: Vec<&str> = stem.split('_').collect();
+    let valid_index = |value: &str| {
+        value.len() == 2
+            && value.bytes().all(|byte| byte.is_ascii_digit())
+            && value.parse::<usize>().is_ok_and(|index| (1..=30).contains(&index))
+    };
+    match parts.as_slice() {
+        ["clip", index] => valid_index(index),
+        ["clip", index, "edit", revision] => {
+            valid_index(index)
+                && !revision.is_empty()
+                && revision.bytes().all(|byte| byte.is_ascii_digit())
+                && revision.parse::<usize>().is_ok_and(|number| (1..=999).contains(&number))
+        }
+        _ => false,
+    }
+}
+
+fn probe_has_audio(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .output()?;
+    if !output.status.success() {
+        return Err("ffprobe could not read the clip audio stream".into());
+    }
+    Ok(!String::from_utf8(output.stdout)?.trim().is_empty())
 }
 
 fn probe_dimensions(path: &Path) -> Result<(u32, u32), Box<dyn std::error::Error>> {
