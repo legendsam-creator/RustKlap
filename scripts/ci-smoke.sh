@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -x
 
 tmp_dir="$(mktemp -d)"
 server_pid=""
