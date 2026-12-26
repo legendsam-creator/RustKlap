@@ -25,7 +25,9 @@ extract_dir="$root/dist/ffmpeg-download/extracted"
 rm -rf "$extract_dir"
 mkdir -p "$extract_dir"
 unzip -q "$archive_path" -d "$extract_dir"
-ffmpeg_path="$(find "$extract_dir" -type f -path '*/bin/ffmpeg.exe' -print -quit)"
+echo "Unpacked FFmpeg archive; top-level entries:"
+find "$extract_dir" -mindepth 1 -maxdepth 3 -print | head -n 30
+ffmpeg_path="$(find "$extract_dir" -type f -iname 'ffmpeg.exe' -print -quit)"
 if [[ -z "$ffmpeg_path" ]]; then
   echo "The pinned FFmpeg archive does not contain bin/ffmpeg.exe."
   exit 1
@@ -35,11 +37,37 @@ test -s "$ffmpeg_bin/ffprobe.exe"
 cp "$ffmpeg_bin/ffmpeg.exe" "$stage/ffmpeg.exe"
 cp "$ffmpeg_bin/ffprobe.exe" "$stage/ffprobe.exe"
 find "$ffmpeg_bin" -maxdepth 1 -type f -iname '*.dll' -exec cp {} "$stage/" \;
-"$stage/ffmpeg.exe" -hide_banner -filters 2>&1 | grep -Eq '[[:space:]]subtitles[[:space:]]'
-"$stage/ffmpeg.exe" -hide_banner -filters 2>&1 | grep -Eq '[[:space:]]xfade[[:space:]]'
-"$stage/ffmpeg.exe" -hide_banner -encoders 2>&1 | grep -Eq '[[:space:]]mpeg4[[:space:]]'
-"$stage/ffmpeg.exe" -hide_banner -encoders 2>&1 | grep -Eq '[[:space:]]aac[[:space:]]'
+if ! "$stage/ffmpeg.exe" -version >"$root/dist/ffmpeg-version.txt" 2>&1; then
+  echo "Bundled ffmpeg.exe cannot start; its runtime DLL set may be incomplete:"
+  cat "$root/dist/ffmpeg-version.txt"
+  exit 1
+fi
+filters="$("$stage/ffmpeg.exe" -hide_banner -filters 2>&1)" || {
+  echo "Bundled FFmpeg could not list filters:"
+  printf '%s\n' "$filters"
+  exit 1
+}
+for filter in subtitles xfade; do
+  if ! printf '%s\n' "$filters" | grep -Eq "[[:space:]]$filter[[:space:]]"; then
+    echo "Bundled FFmpeg is missing required filter: $filter"
+    printf '%s\n' "$filters" | grep -E 'subtitles|xfade' || true
+    exit 1
+  fi
+done
+encoders="$("$stage/ffmpeg.exe" -hide_banner -encoders 2>&1)" || {
+  echo "Bundled FFmpeg could not list encoders:"
+  printf '%s\n' "$encoders"
+  exit 1
+}
+for encoder in mpeg4 aac; do
+  if ! printf '%s\n' "$encoders" | grep -Eq "[[:space:]]$encoder[[:space:]]"; then
+    echo "Bundled FFmpeg is missing required encoder: $encoder"
+    printf '%s\n' "$encoders" | grep -E 'mpeg4|aac' || true
+    exit 1
+  fi
+done
 "$stage/ffprobe.exe" -version >/dev/null
+rm -f "$root/dist/ffmpeg-version.txt"
 
 mkdir -p "$stage/FFmpeg-Licenses"
 find "$(dirname "$ffmpeg_path")/.." -maxdepth 3 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'README*' \) -exec cp -n {} "$stage/FFmpeg-Licenses/" \; || true
