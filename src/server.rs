@@ -910,6 +910,136 @@ fn handle_connection(
                 }
             }
         }
+        ("POST", "/api/split") => {
+            if content_length != 0 {
+                write_json(&mut reader, 400, "{\"error\":\"Clip splitting does not accept a request body\"}")?;
+                return Ok(());
+            }
+            let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
+                return Ok(());
+            };
+            let Some(clip_name) = params.get("clip").filter(|value| valid_rendered_clip_filename(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid rendered clip filename is required\"}")?;
+                return Ok(());
+            };
+            let Some(index) = clip_index_from_name(clip_name)
+                .or_else(|| clip_revision_from_name(clip_name).map(|(index, _)| index))
+                .or_else(|| split_clip_from_name(clip_name).map(|(index, _, _)| index))
+            else {
+                write_json(&mut reader, 400, "{\"error\":\"The selected clip name is invalid\"}")?;
+                return Ok(());
+            };
+            let Some(split_seconds) = params
+                .get("split_seconds")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+            else {
+                write_json(&mut reader, 400, "{\"error\":\"A finite split point in seconds is required\"}")?;
+                return Ok(());
+            };
+
+            let output_dir = data_dir.join("jobs").join(job);
+            let source_path = output_dir.join(clip_name);
+            if !source_path.is_file() {
+                write_json(&mut reader, 404, "{\"error\":\"The selected clip was not found\"}")?;
+                return Ok(());
+            }
+            let source_duration = match probe_duration(&source_path) {
+                Ok(value) => value,
+                Err(error) => {
+                    write_json(&mut reader, 422, &format!(
+                        "{{\"error\":\"Could not inspect the selected clip\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            };
+            if split_seconds < 1.0 || source_duration - split_seconds < 1.0 {
+                write_json(&mut reader, 422, "{\"error\":\"The split point must leave at least one second in both parts\"}")?;
+                return Ok(());
+            }
+            let has_audio = match probe_has_audio(&source_path) {
+                Ok(value) => value,
+                Err(error) => {
+                    write_json(&mut reader, 422, &format!(
+                        "{{\"error\":\"Could not inspect the selected clip audio\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            };
+
+            let mut revision = 1usize;
+            let (part_one, part_two, temp_one, temp_two) = loop {
+                let first = format!("clip_{index:02}_split_{revision:03}_part_01.mp4");
+                let second = format!("clip_{index:02}_split_{revision:03}_part_02.mp4");
+                let first_temp = format!("clip_{index:02}_split_{revision:03}_part_01.tmp.mp4");
+                let second_temp = format!("clip_{index:02}_split_{revision:03}_part_02.tmp.mp4");
+                if !output_dir.join(&first).exists()
+                    && !output_dir.join(&second).exists()
+                    && !output_dir.join(&first_temp).exists()
+                    && !output_dir.join(&second_temp).exists()
+                {
+                    break (first, second, first_temp, second_temp);
+                }
+                revision += 1;
+                if revision > 999 {
+                    write_json(&mut reader, 409, "{\"error\":\"This clip has reached the maximum split revision count\"}")?;
+                    return Ok(());
+                }
+            };
+
+            let first_temp_path = output_dir.join(&temp_one);
+            let second_temp_path = output_dir.join(&temp_two);
+            if let Err(error) = render_split_part(&source_path, &first_temp_path, 0.0, split_seconds, has_audio) {
+                let _ = fs::remove_file(&first_temp_path);
+                write_json(&mut reader, 422, &format!(
+                    "{{\"error\":\"Could not render the first split part\",\"details\":\"{}\"}}",
+                    json_escape(&error)
+                ))?;
+                return Ok(());
+            }
+            if let Err(error) = render_split_part(
+                &source_path,
+                &second_temp_path,
+                split_seconds,
+                source_duration - split_seconds,
+                has_audio,
+            ) {
+                let _ = fs::remove_file(&first_temp_path);
+                let _ = fs::remove_file(&second_temp_path);
+                write_json(&mut reader, 422, &format!(
+                    "{{\"error\":\"Could not render the second split part\",\"details\":\"{}\"}}",
+                    json_escape(&error)
+                ))?;
+                return Ok(());
+            }
+            if let Err(error) = fs::rename(&first_temp_path, output_dir.join(&part_one)) {
+                let _ = fs::remove_file(&first_temp_path);
+                let _ = fs::remove_file(&second_temp_path);
+                write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not save the first split part\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?;
+                return Ok(());
+            }
+            if let Err(error) = fs::rename(&second_temp_path, output_dir.join(&part_two)) {
+                let _ = fs::remove_file(output_dir.join(&part_one));
+                let _ = fs::remove_file(&second_temp_path);
+                write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not save the second split part\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?;
+                return Ok(());
+            }
+            let response = format!(
+                "{{\"ok\":true,\"split_seconds\":{split_seconds:.3},\"clips\":[{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}},{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}}]}}",
+                part_one, json_escape(job), part_one,
+                part_two, json_escape(job), part_two
+            );
+            write_json(&mut reader, 200, &response)?;
+        }
         ("GET", path) if path.starts_with("/media/") => {
             serve_media(&mut reader, data_dir, path)?;
         }
@@ -1026,6 +1156,8 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
                 (index, 0usize)
             } else if let Some((index, revision)) = clip_revision_from_name(name) {
                 (index, revision)
+            } else if let Some((index, revision, part)) = split_clip_from_name(name) {
+                (index, 1_000 + revision * 2 + part)
             } else {
                 (usize::MAX, usize::MAX)
             }
@@ -1038,9 +1170,11 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
         let mut clips = Vec::new();
         let mut aspect_ratio = "9:16";
         for name in clip_files {
-            let is_revision = clip_revision_from_name(&name).is_some();
+            let is_split = split_clip_from_name(&name).is_some();
+            let is_revision = clip_revision_from_name(&name).is_some() || is_split;
             let clip_index = clip_index_from_name(&name)
-                .or_else(|| clip_revision_from_name(&name).map(|(index, _)| index));
+                .or_else(|| clip_revision_from_name(&name).map(|(index, _)| index))
+                .or_else(|| split_clip_from_name(&name).map(|(index, _, _)| index));
             let (width, height) = probe_dimensions(&path.join(&name)).unwrap_or((720, 1280));
             let clip_ratio = infer_aspect_ratio(width, height);
             if clips.is_empty() {
@@ -1056,13 +1190,14 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
                 })
                 .unwrap_or_default();
             clips.push(format!(
-                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"clip_index\":{},\"is_revision\":{}{metadata}}}",
+                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"clip_index\":{},\"is_revision\":{},\"is_split\":{}{metadata}}}",
                 json_escape(&name),
                 json_escape(&job),
                 json_escape(&name),
                 clip_ratio,
                 clip_index.unwrap_or(0),
-                is_revision
+                is_revision,
+                is_split
             ));
         }
         let sequences_json = sequence_files
@@ -1156,8 +1291,40 @@ fn clip_revision_from_name(value: &str) -> Option<(usize, usize)> {
     Some((clip_index, revision_number))
 }
 
+fn split_clip_from_name(value: &str) -> Option<(usize, usize, usize)> {
+    if !safe_filename(value) {
+        return None;
+    }
+    let stem = value.strip_suffix(".mp4")?;
+    let parts: Vec<&str> = stem.split('_').collect();
+    let ["clip", index, "split", revision, "part", part] = parts.as_slice() else {
+        return None;
+    };
+    if index.len() != 2
+        || !index.bytes().all(|byte| byte.is_ascii_digit())
+        || revision.len() != 3
+        || !revision.bytes().all(|byte| byte.is_ascii_digit())
+        || part.len() != 2
+        || !part.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let clip_index = index.parse::<usize>().ok()?;
+    let revision_number = revision.parse::<usize>().ok()?;
+    let part_number = part.parse::<usize>().ok()?;
+    if !(1..=30).contains(&clip_index)
+        || !(1..=999).contains(&revision_number)
+        || !(1..=2).contains(&part_number)
+    {
+        return None;
+    }
+    Some((clip_index, revision_number, part_number))
+}
+
 fn valid_rendered_clip_filename(value: &str) -> bool {
-    clip_index_from_name(value).is_some() || clip_revision_from_name(value).is_some()
+    clip_index_from_name(value).is_some()
+        || clip_revision_from_name(value).is_some()
+        || split_clip_from_name(value).is_some()
 }
 
 fn sequence_revision_from_name(value: &str) -> Option<usize> {
@@ -1170,6 +1337,42 @@ fn sequence_revision_from_name(value: &str) -> Option<usize> {
     }
     let revision = digits.parse::<usize>().ok()?;
     (1..=999).contains(&revision).then_some(revision)
+}
+
+fn render_split_part(
+    input_path: &Path,
+    output_path: &Path,
+    start_seconds: f64,
+    duration_seconds: f64,
+    has_audio: bool,
+) -> Result<(), String> {
+    let mut command = Command::new("ffmpeg");
+    command
+        .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
+        .arg(input_path)
+        .arg("-ss")
+        .arg(format!("{start_seconds:.3}"))
+        .arg("-t")
+        .arg(format!("{duration_seconds:.3}"))
+        .args(["-map", "0:v:0"]);
+    if has_audio {
+        command.args(["-map", "0:a?", "-c:a", "aac", "-b:a", "160k"]);
+    } else {
+        command.arg("-an");
+    }
+    let output = command
+        .args([
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        ])
+        .arg(output_path)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect())
+    }
 }
 
 fn probe_duration(path: &Path) -> Result<f64, Box<dyn std::error::Error>> {
@@ -1557,6 +1760,18 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert_eq!(clip_revision_from_name("clip_03_edit_1000.mp4"), None);
         assert!(!valid_rendered_clip_filename("../clip_03_edit_12.mp4"));
         assert!(!valid_rendered_clip_filename("clip_03_edit_x.mp4"));
+    }
+
+    #[test]
+    fn recognizes_bounded_split_part_names() {
+        assert_eq!(split_clip_from_name("clip_01_split_001_part_01.mp4"), Some((1, 1, 1)));
+        assert_eq!(split_clip_from_name("clip_30_split_999_part_02.mp4"), Some((30, 999, 2)));
+        assert_eq!(split_clip_from_name("clip_00_split_001_part_01.mp4"), None);
+        assert_eq!(split_clip_from_name("clip_31_split_001_part_01.mp4"), None);
+        assert_eq!(split_clip_from_name("clip_01_split_000_part_01.mp4"), None);
+        assert_eq!(split_clip_from_name("clip_01_split_001_part_03.mp4"), None);
+        assert_eq!(split_clip_from_name("../clip_01_split_001_part_01.mp4"), None);
+        assert!(valid_rendered_clip_filename("clip_01_split_001_part_02.mp4"));
     }
 
     #[test]

@@ -136,6 +136,7 @@ grep -q 'Crossfade · 0.5 seconds' "$tmp_dir/studio.html"
 grep -q 'Tengeneza toleo lililohaririwa' "$tmp_dir/studio.html"
 grep -q 'Hariri vipande vya SRT hapa chini' "$tmp_dir/studio.html"
 grep -q 'sequenceTransition.value' "$tmp_dir/studio.html"
+grep -q 'Create two parts' "$tmp_dir/studio.html"
 grep -q 'value="sw">Kiswahili' "$tmp_dir/studio.html"
 grep -q 'rustklap-language' "$tmp_dir/studio.html"
 
@@ -239,6 +240,19 @@ awk -v duration="$crossfade_duration" 'BEGIN { if (duration < 11.2 || duration >
 
 
 
+
+# Split a rendered clip into two persistent parts at five seconds.
+curl -fsS -X POST "http://127.0.0.1:18787/api/split?job=ci-smoke&clip=clip_01.mp4&split_seconds=5" >"$tmp_dir/split-result.json"
+grep -q 'clip_01_split_001_part_01.mp4' "$tmp_dir/split-result.json"
+grep -q 'clip_01_split_001_part_02.mp4' "$tmp_dir/split-result.json"
+for part in 01 02; do
+  curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01_split_001_part_${part}.mp4" -o "$tmp_dir/split-part-${part}.mp4"
+  test -s "$tmp_dir/split-part-${part}.mp4"
+  test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/split-part-${part}.mp4")" = "720x1280"
+done
+first_split_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/split-part-01.mp4")"
+awk -v duration="$first_split_duration" 'BEGIN { if (duration < 4.8 || duration > 5.2) exit 1 }'
+
 curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
 grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
 grep -q '"aspect_ratio":"9:16"' "$tmp_dir/saved-sessions.json"
@@ -248,6 +262,9 @@ grep -q '"name":"clip_01_edit_02.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"is_revision":true' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"sequence_01.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"sequence_02.mp4"' "$tmp_dir/saved-sessions.json"
+grep -q 'clip_01_split_001_part_01.mp4' "$tmp_dir/saved-sessions.json"
+grep -q 'clip_01_split_001_part_02.mp4' "$tmp_dir/saved-sessions.json"
+grep -q '"is_split":true' "$tmp_dir/saved-sessions.json"
 grep -q '"sequences":\[{' "$tmp_dir/saved-sessions.json"
 grep -q '"bytes":' "$tmp_dir/saved-sessions.json"
 curl -fsS -X POST "http://127.0.0.1:18787/api/jobs/delete?job=ci-smoke" >"$tmp_dir/delete-session.json"
@@ -256,4 +273,4 @@ test ! -d "$tmp_dir/server-data/jobs/ci-smoke"
 curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/jobs-after-delete.json"
 ! grep -q '"job":"ci-smoke"' "$tmp_dir/jobs-after-delete.json"
 
-echo "RustKlap CLI, bilingual UI/API, editing, sequence export and saved-session smoke tests passed."
+echo "RustKlap CLI, bilingual UI/API, split parts, sequence transitions and saved-session smoke tests passed."

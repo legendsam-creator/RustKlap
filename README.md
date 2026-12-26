@@ -20,7 +20,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Manual horizontal crop focus for positioning the subject in vertical output.
 - Optional local dominant-face tracking: a bundled Haar cascade samples the video and smooths crop movement without requiring a separate model download.
 - CSV clip manifest with timestamps, score and transcript excerpt.
-- Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, and render MP4 revisions from clean intermediates.
+- Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, split a rendered clip into two saved parts, and render MP4 revisions from clean intermediates.
 - Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
 - Local session history: reopen any of the 20 most recent completed jobs after refreshing or restarting the studio.
 - CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route + face-tracking smoke tests.
@@ -125,6 +125,7 @@ CircleCI builds a Windows x64 executable package at `dist/RustKlap-windows-x64.z
 
 - `clip_01.mp4`, `clip_02.mp4`, ... — clips in the selected output aspect ratio.
 - `clip_01_edit_01.mp4`, ... — additional per-clip revisions.
+- `clip_01_split_001_part_01.mp4`, ... — saved segments created with the clip splitter.
 - `sequence_01.mp4`, ... — combined ordered clip sequences.
 - `captions_01.srt`, ... — conventional subtitles.
 - `captions_01.ass`, ... — styled karaoke subtitles.
@@ -140,7 +141,7 @@ CircleCI is the supported CI provider. Configuration lives in `.circleci/config.
 2. Add optional model-backed face detection and subject tracking.
 3. Add scene-boundary-aware clip selection and scene-aware crop transitions.
 4. Improve speaker-aware framing and multi-person layouts after real-footage validation.
-5. Expand project editing with clip splitting, timeline-based trimming and ordering, more caption templates and title presets.
+5. Expand project editing with timeline-based trimming and ordering, more caption templates and title presets.
 6. Add a truly self-contained Windows runtime package with FFmpeg/libass licensing notices and release signing; native Windows runtime testing is still required.
 7. Add optional social publishing/scheduling with explicit account authorization and privacy controls.
 8. Add post-publication performance analytics and automation integrations.
