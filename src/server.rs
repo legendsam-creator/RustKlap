@@ -212,6 +212,11 @@ fn handle_connection(
                 .get("caption_style")
                 .map(String::as_str)
                 .unwrap_or("classic");
+            let quality = params
+                .get("quality")
+                .map(|value| value.to_ascii_lowercase())
+                .unwrap_or_else(|| "light".to_string());
+            let quality = if quality == "standard" { "standard" } else { "light" };
             if max_seconds < min_seconds {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -234,7 +239,9 @@ fn handle_connection(
                 .arg("--caption-style")
                 .arg(caption_style)
                 .arg("--focus-x")
-                .arg(format!("{focus_x:.1}"));
+                .arg(format!("{focus_x:.1}"))
+                .arg("--quality")
+                .arg(quality);
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
             } else if let Some(model) = params.get("whisper_model").filter(|value| !value.trim().is_empty()) {
