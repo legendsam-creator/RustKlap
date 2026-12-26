@@ -4,3 +4,5 @@
 *.wav
 *.srt
 !tests/fixtures/*.srt
+
+/rustklap-data/
