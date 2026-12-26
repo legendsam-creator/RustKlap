@@ -1412,26 +1412,26 @@ fn build_crossfade_filter(
         return Err("Every clip must be longer than one second for a 0.5-second crossfade");
     }
 
-    let mut filters = Vec::with_capacity(durations.len() * if include_audio { 2 } else { 1 });
-    for index in 0..durations.len() {
-        filters.push(format!(
-            "[{index}:v]fps=30,settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[v{index}]"
-        ));
-        if include_audio {
+    // RustKlap-produced clip files are already 30 fps CFR with matching dimensions.
+    // Do not insert fps/settb filters here: they reset FFmpeg's frame-rate metadata
+    // on some builds, which makes xfade reject otherwise valid constant-rate inputs.
+    let mut filters = Vec::with_capacity(durations.len() * 2);
+    if include_audio {
+        for index in 0..durations.len() {
             filters.push(format!(
                 "[{index}:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{index}]"
             ));
         }
     }
 
-    let mut active_video = "v0".to_string();
+    let mut active_video = "0:v".to_string();
     let mut active_audio = "a0".to_string();
     let mut elapsed = durations[0];
     for (index, duration) in durations.iter().enumerate().skip(1) {
         let offset = elapsed - CROSSFADE_SECONDS;
         let next_video = format!("vx{index}");
         filters.push(format!(
-            "[{active_video}][v{index}]xfade=transition=fade:duration={CROSSFADE_SECONDS:.3}:offset={offset:.3}[{next_video}]"
+            "[{active_video}][{index}:v]xfade=transition=fade:duration={CROSSFADE_SECONDS:.3}:offset={offset:.3}[{next_video}]"
         ));
         active_video = next_video;
 
@@ -1794,6 +1794,9 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert!(graph.contains("offset=5.500"));
         assert!(graph.contains("offset=11.000"));
         assert!(graph.contains("acrossfade=d=0.500"));
+        assert!(graph.contains("[0:v][1:v]xfade"));
+        assert!(!graph.contains("fps="));
+        assert!(!graph.contains("settb="));
     }
 
     #[test]
