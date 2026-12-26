@@ -41,6 +41,7 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --count 1 --min-seconds 10 --max-seconds 12 \
   --caption-style punchy --focus-x 58 --quality light \
   --prompt "surprising result" \
+  --hook-title "The big reveal" \
   --out "$tmp_dir/cli-output"
 
 clip="$tmp_dir/cli-output/clip_01.mp4"
@@ -48,6 +49,8 @@ test -s "$clip"
 test -s "$tmp_dir/cli-output/captions_01.srt"
 test -s "$tmp_dir/cli-output/captions_01.ass"
 grep -Fq '{\kf' "$tmp_dir/cli-output/captions_01.ass"
+grep -q 'Style: Hook' "$tmp_dir/cli-output/captions_01.ass"
+grep -q 'The big reveal' "$tmp_dir/cli-output/captions_01.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/cli-output/captions_01.ass"
 test -s "$tmp_dir/cli-output/manifest.csv"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip")" = "720x1280"
@@ -102,7 +105,7 @@ curl -fsS -X POST -H "Content-Type: text/plain" \
 
 curl -fsS -X POST -H "Content-Type: application/octet-stream" \
   --data-binary @"$tmp_dir/source.mp4" \
-  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true&language=sw" \
+  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true&language=sw&hook_title=The%20big%20reveal" \
   >"$tmp_dir/server-result.json"
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
@@ -120,6 +123,8 @@ test "$(grep -c '^ci-smoke-clip-01[[:space:]]' "$tmp_dir/server-data/preferences
 grep -q '^ci-smoke-clip-01[[:space:]]bad[[:space:]]' "$tmp_dir/server-data/preferences/feedback.tsv"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/captions_01.ass" -o "$tmp_dir/server-captions.ass"
 grep -Fq '{\kf' "$tmp_dir/server-captions.ass"
+grep -q 'Style: Hook' "$tmp_dir/server-captions.ass"
+grep -q 'The big reveal' "$tmp_dir/server-captions.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/server-captions.ass"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01.mp4" \
   -o "$tmp_dir/server-clip.mp4"
@@ -130,12 +135,14 @@ test -s "$tmp_dir/server-data/jobs/ci-smoke/base_01.mp4"
 
 curl -fsS -X POST -H "Content-Type: text/plain" \
   --data-binary @"$tmp_dir/server-data/jobs/ci-smoke/captions_01.srt" \
-  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=1&end_seconds=7&caption_style=clean&aspect_ratio=1%3A1&quality=light&focus_x=72" \
+  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=1&end_seconds=7&caption_style=clean&aspect_ratio=1%3A1&quality=light&focus_x=72&hook_title=Edited%20hook" \
   >"$tmp_dir/edit-result.json"
 grep -q "clip_01_edit_01.mp4" "$tmp_dir/edit-result.json"
 grep -q '"duration_seconds":6.000' "$tmp_dir/edit-result.json"
 test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.srt"
 test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.ass"
+grep -q 'Style: Hook' "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.ass"
+grep -q 'Edited hook' "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.ass"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01_edit_01.mp4" \
   -o "$tmp_dir/server-edited-clip.mp4"
 test -s "$tmp_dir/server-edited-clip.mp4"

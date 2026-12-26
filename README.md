@@ -14,6 +14,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Local feedback ranker: mark clips useful or not useful; after at least two examples of each, a small keyword model adjusts future selections. Feedback stores sorted, normalized keywords only, not transcript sentences.
 - FFmpeg MP4 rendering in 9:16, 1:1, 4:5 or 16:9 layouts, with lightweight and standard resolution profiles.
 - Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
+- Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
 - Optional local dominant-face tracking: a bundled Haar cascade samples the video and smooths crop movement without requiring a separate model download.
@@ -73,7 +74,7 @@ rustklap serve --port 8787 --data rustklap-data
 
 The studio indexes the 20 most recent completed sessions from its local jobs directory; reopen one after restarting the browser to continue edits. Sessions and exports remain on this computer. Rate each clip as useful or not useful to personalize later rankings. The feedback file at `rustklap-data/preferences/feedback.tsv` stores only normalized, sorted keywords and one rating per clip. Ranking adaptation activates after at least two positive and two negative examples. Delete that file to reset the local feedback model.
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, English/Kiswahili transcription selection, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, English/Kiswahili transcription selection, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, clip count, minimum/maximum duration, caption theme, optional opening hook/title overlay (first 3.5 seconds), manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
 ## CLI with an existing transcript
 
