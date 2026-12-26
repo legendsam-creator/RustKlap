@@ -20,7 +20,7 @@ jobs:
           name: Install FFmpeg for the media smoke test
           command: |
             sudo apt-get update
-            sudo apt-get install -y ffmpeg curl zip gcc-mingw-w64-x86-64
+            sudo apt-get install -y ffmpeg curl zip unzip gcc-mingw-w64-x86-64
       - run:
           name: Format and verify Rust sources
           command: |
@@ -43,7 +43,11 @@ jobs:
           name: Build and package Windows x64 executable
           command: |
             CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build --release --locked --target x86_64-pc-windows-gnu
+            bash -n scripts/package-windows.sh
             bash scripts/package-windows.sh
+            test -s dist/windows-x64/ffmpeg.exe
+            test -s dist/windows-x64/ffprobe.exe
+            test -s dist/windows-x64/FFmpeg-Licenses/COPYING.LGPLv2.1
       - store_artifacts:
           path: dist/RustKlap-windows-x64.zip
           destination: RustKlap-windows-x64.zip

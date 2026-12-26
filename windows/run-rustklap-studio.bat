@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PATH=%~dp0;%PATH%"
 set "APP=%~dp0RustKlap.exe"
 if not exist "%APP%" set "APP=%~dp0..\target\release\rustklap.exe"
 if not exist "%APP%" (

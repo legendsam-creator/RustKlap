@@ -9,6 +9,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod media;
 mod server;
 
 struct Options {
@@ -733,6 +734,7 @@ fn render_clip(
     );
     let subtitle_filter = format!("subtitles={ass_name}");
     let duration = candidate.end - candidate.start;
+    let video_bitrate = if width >= 1080 { "8M" } else { "5M" };
 
     let result = if keep_editable {
         // Keep a clean, uncropped source segment for reframing and transcript
@@ -748,15 +750,9 @@ fn render_clip(
             .arg(format!("{duration:.3}"))
             .arg("-vf")
             .arg("setsar=1")
+            .args(["-r", "30"])
+            .args(&crate::media::video_encoder_args("24", video_bitrate)?)
             .args([
-                "-r",
-                "30",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "24",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
@@ -783,15 +779,9 @@ fn render_clip(
             .arg(&base_name)
             .arg("-vf")
             .arg(&final_filter)
+            .args(["-r", "30"])
+            .args(&crate::media::video_encoder_args("24", video_bitrate)?)
             .args([
-                "-r",
-                "30",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "24",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
@@ -815,15 +805,9 @@ fn render_clip(
             .arg(format!("{duration:.3}"))
             .arg("-vf")
             .arg(filter)
+            .args(["-r", "30"])
+            .args(&crate::media::video_encoder_args("24", video_bitrate)?)
             .args([
-                "-r",
-                "30",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "24",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",

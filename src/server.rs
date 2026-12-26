@@ -636,6 +636,7 @@ fn handle_connection(
             fs::write(output_dir.join(&srt_name), &sliced_srt)?;
             fs::write(output_dir.join(&ass_name), ass)?;
             let render_filter = format!("{crop_filter},subtitles={ass_name}");
+            let video_bitrate = if width >= 1080 { "8M" } else { "5M" };
             let temp_path = output_dir.join(&temp_name);
             let render = Command::new("ffmpeg")
                 .current_dir(&output_dir)
@@ -647,15 +648,9 @@ fn handle_connection(
                 .arg(format!("{duration:.3}"))
                 .arg("-vf")
                 .arg(&render_filter)
+                .args(["-r", "30"])
+                .args(&crate::media::video_encoder_args("24", video_bitrate)?)
                 .args([
-                    "-r",
-                    "30",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "24",
                     "-pix_fmt",
                     "yuv420p",
                     "-c:a",
@@ -824,6 +819,10 @@ fn handle_connection(
                     return Ok(());
                 }
             };
+            let video_bitrate = match expected_dimensions {
+                Some((width, _)) if width >= 1080 => "8M",
+                _ => "5M",
+            };
             let render = if transition == "crossfade" {
                 let (filter_graph, video_label, audio_label, _output_duration) =
                     match build_crossfade_filter(&clip_durations, expected_audio.unwrap_or(false)) {
@@ -850,10 +849,8 @@ fn handle_connection(
                 } else {
                     command.arg("-an");
                 }
-                command.args([
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                    "-pix_fmt", "yuv420p",
-                ]);
+                let video_args = crate::media::video_encoder_args("20", video_bitrate)?;
+                command.args(&video_args).args(["-pix_fmt", "yuv420p"]);
                 if expected_audio.unwrap_or(false) {
                     command.args(["-c:a", "aac", "-b:a", "160k"]);
                 }
@@ -1394,6 +1391,8 @@ fn render_split_part(
     duration_seconds: f64,
     has_audio: bool,
 ) -> Result<(), String> {
+    let (width, _) = probe_dimensions(input_path).map_err(|error| error.to_string())?;
+    let video_bitrate = if width >= 1080 { "8M" } else { "5M" };
     let mut command = Command::new("ffmpeg");
     command
         .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
@@ -1408,14 +1407,14 @@ fn render_split_part(
     } else {
         command.arg("-an");
     }
+    let video_args = crate::media::video_encoder_args("20", video_bitrate)
+        .map_err(|error| error.to_string())?;
     let output = command
-        .args([
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        ])
+        .args(&video_args)
+        .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
         .arg(output_path)
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
     if output.status.success() {
         Ok(())
     } else {

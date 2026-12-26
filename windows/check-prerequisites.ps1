@@ -4,9 +4,14 @@ Write-Host "RustKlap prerequisite check" -ForegroundColor Cyan
 
 $missing = @()
 foreach ($tool in @("ffmpeg", "ffprobe")) {
+    $localPath = Join-Path $PSScriptRoot ($tool + ".exe")
+    if (Test-Path $localPath -PathType Leaf) {
+        Write-Host "[OK] $tool -> $localPath (bundled)" -ForegroundColor Green
+        continue
+    }
     $found = Get-Command $tool -ErrorAction SilentlyContinue
     if ($found) {
-        Write-Host "[OK] $tool -> $($found.Source)" -ForegroundColor Green
+        Write-Host "[OK] $tool -> $($found.Source) (PATH)" -ForegroundColor Green
     } else {
         Write-Host "[MISSING] $tool" -ForegroundColor Red
         $missing += $tool
@@ -22,7 +27,7 @@ if ($whisper) {
 
 if ($missing.Count -gt 0) {
     Write-Host ""
-    Write-Host "Install FFmpeg for Windows and add both ffmpeg.exe and ffprobe.exe to PATH." -ForegroundColor Yellow
+    Write-Host "Install FFmpeg for Windows, or restore ffmpeg.exe and ffprobe.exe beside the RustKlap launcher." -ForegroundColor Yellow
     exit 1
 }
 
