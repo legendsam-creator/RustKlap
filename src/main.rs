@@ -464,7 +464,6 @@ fn face_tracking_crop_expression(
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, TrackSummary> = HashMap::new();
-    let mut sample_width = 0.0f64;
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
         let mut frame_file = File::open(frame_path)?;
@@ -472,7 +471,7 @@ fn face_tracking_crop_expression(
         if frame.width() == 0 {
             continue;
         }
-        sample_width = frame.width() as f64;
+        let sample_width = frame.width() as f64;
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
         let timestamp = frame_index as f64 * SAMPLE_INTERVAL;
@@ -489,8 +488,11 @@ fn face_tracking_crop_expression(
     }
     let _ = fs::remove_dir_all(&frame_dir);
 
+    // A single isolated box is not a track. Require a face to survive at
+    // least one consecutive sample association before it can steer framing.
     let Some((_, summary)) = track_summaries
         .into_iter()
+        .filter(|(_, track)| track.observations.len() >= 2)
         .max_by(|left, right| {
             left.1
                 .total_area
