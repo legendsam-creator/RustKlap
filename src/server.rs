@@ -301,6 +301,13 @@ fn handle_connection(
                 .get("face_tracking")
                 .map(|value| value == "true")
                 .unwrap_or(false);
+            let language = params.get("language").map(String::as_str).unwrap_or("en");
+            if !matches!(language, "en" | "sw") {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\"error\":\"Language must be en (English) or sw (Kiswahili)\"}")?;
+                return Ok(());
+            }
             if prompt.chars().count() > 200 {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -340,6 +347,8 @@ fn handle_connection(
                 .arg(quality)
                 .arg("--aspect-ratio")
                 .arg(aspect_ratio)
+                .arg("--language")
+                .arg(language)
                 .arg("--editable");
             if !prompt.is_empty() {
                 command.arg("--prompt").arg(prompt);

@@ -28,12 +28,20 @@ All media processing is local. The Rust application uses the small pure-Rust `rs
 
 This is an early MVP, not a feature-complete Klap replacement. Highlight ranking starts with transparent transcript heuristics and optional topic-keyword focus. The local feedback adjustment is a small keyword-based classifier, not a semantic model or a guarantee of viral performance. Dominant-face tracking is experimental and follows the largest persistent detected face; it is not active-speaker detection and can miss faces. Speaker diarization, scene-aware narrative assembly, and social publishing are not included.
 
+## Language support
+
+- First-release interface languages: English and Kiswahili (Swahili).
+- Local Whisper transcription accepts `--language en` or `--language sw`; English is the default.
+- Kiswahili transcription requires a multilingual whisper.cpp model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili.
+- Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.
+- Other interface and transcription languages are deliberately deferred until the English/Kiswahili experience is complete and validated.
+
 ## Requirements
 
 - Rust stable (for source builds).
 - FFmpeg and FFprobe on PATH.
 - FFmpeg's subtitles/libass filter enabled.
-- Optional: `whisper-cli` from whisper.cpp and a compatible local GGML model.
+- Optional: `whisper-cli` from whisper.cpp and a compatible local GGML model. Use a multilingual model for Kiswahili.
 
 Providing an SRT transcript avoids the need for local transcription.
 
@@ -65,7 +73,7 @@ rustklap serve --port 8787 --data rustklap-data
 
 The studio indexes the 20 most recent completed sessions from its local jobs directory; reopen one after restarting the browser to continue edits. Sessions and exports remain on this computer. Rate each clip as useful or not useful to personalize later rankings. The feedback file at `rustklap-data/preferences/feedback.tsv` stores only normalized, sorted keywords and one rating per clip. Ranking adaptation activates after at least two positive and two negative examples. Delete that file to reset the local feedback model.
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, English/Kiswahili transcription selection, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
 ## CLI with an existing transcript
 
@@ -92,6 +100,9 @@ Use `--feedback-file "rustklap-data/preferences/feedback.tsv"` to apply local cl
 Crop focus is a percentage from 0 (left) to 100 (right). Enable **Track dominant face** for experimental local face-aware reframing. It samples at two-second intervals, selects the largest persistent face track, and smooths the horizontal crop path. If no track is found, manual focus is used. This is not identity recognition or active-speaker detection and may frame the wrong person in multi-person footage. The default `light` profile renders 720×1280 to reduce the pixel workload; use `--quality standard` for 1080×1920.
 
 ## Local Whisper
+
+Local Whisper transcription supports English (`--language en`, the default) and Kiswahili (`--language sw`). Kiswahili requires a multilingual model, for example `ggml-base.bin`; an English-only model such as `ggml-base.en.bin` cannot transcribe Kiswahili. Uploaded SRT files are used as provided and are not translated.
+
 
 ```sh
 rustklap "interview.mp4" \

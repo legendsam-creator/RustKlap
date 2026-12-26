@@ -16,6 +16,7 @@ struct Options {
     output: PathBuf,
     transcript: Option<PathBuf>,
     whisper_model: Option<PathBuf>,
+    language: String,
     count: usize,
     min_seconds: f64,
     max_seconds: f64,
@@ -94,7 +95,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let Some(model_path) = model else {
                 return Err("No transcript supplied. Provide --transcript video.srt, or set --whisper-model / RUSTKLAP_WHISPER_MODEL to enable local Whisper transcription.".into());
             };
-            transcribe(&input, &output, &model_path)?
+            transcribe(&input, &output, &model_path, &options.language)?
         }
     };
 
@@ -171,6 +172,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         output: PathBuf::from("rustklap-output"),
         transcript: None,
         whisper_model: None,
+        language: "en".to_string(),
         count: 5,
         min_seconds: 25.0,
         max_seconds: 55.0,
@@ -204,6 +206,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--out" => options.output = PathBuf::from(value),
             "--transcript" => options.transcript = Some(PathBuf::from(value)),
             "--whisper-model" => options.whisper_model = Some(PathBuf::from(value)),
+            "--language" => options.language = value.to_ascii_lowercase(),
             "--count" => options.count = value.parse()?,
             "--min-seconds" => options.min_seconds = value.parse()?,
             "--max-seconds" => options.max_seconds = value.parse()?,
@@ -240,6 +243,9 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     }
     if !matches!(options.aspect_ratio.as_str(), "9:16" | "1:1" | "4:5" | "16:9") {
         return Err("--aspect-ratio must be 9:16, 1:1, 4:5 or 16:9".into());
+    }
+    if !matches!(options.language.as_str(), "en" | "sw") {
+        return Err("--language must be en (English) or sw (Kiswahili)".into());
     }
     if options.prompt.chars().count() > 200 {
         return Err("--prompt must be 200 characters or fewer".into());
@@ -311,7 +317,7 @@ fn probe_duration(input: &Path) -> Result<f64, Box<dyn Error>> {
     Ok(value)
 }
 
-fn transcribe(input: &Path, output: &Path, model: &Path) -> Result<PathBuf, Box<dyn Error>> {
+fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Result<PathBuf, Box<dyn Error>> {
     if !model.is_file() {
         return Err(format!("Whisper model file does not exist: {}", model.display()).into());
     }
@@ -336,6 +342,8 @@ fn transcribe(input: &Path, output: &Path, model: &Path) -> Result<PathBuf, Box<
     let result = Command::new("whisper-cli")
         .arg("-m")
         .arg(model)
+        .arg("-l")
+        .arg(language)
         .arg("-f")
         .arg(&wav_path)
         .arg("-osrt")
@@ -835,6 +843,7 @@ OPTIONS:
   --out <folder>              Output folder (default: rustklap-output)
   --transcript <file.srt>     Use an existing subtitle transcript
   --whisper-model <model>     Transcribe locally with whisper.cpp (optional)
+  --language <en|sw>          Whisper language: English (default) or Kiswahili
   --count <n>                 Number of clips (default: 5, max: 30)
   --min-seconds <n>           Minimum clip length (default: 25)
   --max-seconds <n>           Maximum clip length (default: 55, max: 180)
@@ -849,7 +858,8 @@ OPTIONS:
 
 EXAMPLE:
   rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
-  rustklap "talk.mp4" --whisper-model "models/ggml-base.en.bin" --out "shorts"
+  rustklap "talk.mp4" --whisper-model "models/ggml-base.en.bin" --language en --out "shorts"
+  rustklap "hotuba.mp4" --whisper-model "models/ggml-base.bin" --language sw --out "clips"
 
 REQUIREMENTS:
   FFmpeg + ffprobe on PATH. whisper-cli and a compatible model are optional.
@@ -860,6 +870,7 @@ NOTES:
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
+  --language applies to local Whisper only; Kiswahili needs a multilingual model (not *.en.bin).
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
   --face-tracking follows a dominant detected face; it is not speaker recognition.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
@@ -885,6 +896,32 @@ mod caption_tests {
         assert!(build_crop_x_expression(&[]).contains("(iw-ow)/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.5)]).contains("iw*0.50000-ow/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.25), (2.0, 0.75)]).contains("lt(t,2.000)"));
+    }
+
+    #[test]
+    fn language_option_accepts_english_and_swahili_only() {
+        let english = parse_args(&[
+            "video.mp4".to_string(),
+            "--language".to_string(),
+            "en".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(english.language, "en");
+
+        let swahili = parse_args(&[
+            "video.mp4".to_string(),
+            "--language".to_string(),
+            "sw".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(swahili.language, "sw");
+
+        let unsupported = parse_args(&[
+            "video.mp4".to_string(),
+            "--language".to_string(),
+            "fr".to_string(),
+        ]);
+        assert!(unsupported.is_err());
     }
 
     #[test]
