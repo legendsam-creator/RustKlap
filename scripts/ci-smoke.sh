@@ -2,7 +2,15 @@
 set -euo pipefail
 
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
+server_pid=""
+cleanup() {
+  if [[ -n "$server_pid" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf "$tmp_dir"
+}
+trap cleanup EXIT
 
 ffmpeg -hide_banner -loglevel error \
   -f lavfi -i "testsrc2=size=640x360:rate=24" \
@@ -28,15 +36,49 @@ The surprising result is better than expected.
 This is the reason it works.
 SRT
 
-cargo run --release -- "$tmp_dir/source.mp4" \
+cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --transcript "$tmp_dir/source.srt" \
   --count 1 --min-seconds 10 --max-seconds 12 \
-  --out "$tmp_dir/output"
+  --out "$tmp_dir/cli-output"
 
-clip="$tmp_dir/output/clip_01.mp4"
+clip="$tmp_dir/cli-output/clip_01.mp4"
 test -s "$clip"
-test -s "$tmp_dir/output/captions_01.srt"
-test -s "$tmp_dir/output/manifest.csv"
+test -s "$tmp_dir/cli-output/captions_01.srt"
+test -s "$tmp_dir/cli-output/manifest.csv"
 ffprobe -v error -show_entries format=duration -of csv=p=0 "$clip" >/dev/null
 
-echo "RustKlap media smoke test passed."
+./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
+server_pid=$!
+ready=0
+for _ in $(seq 1 40); do
+  if curl -fsS "http://127.0.0.1:18787/api/health" >"$tmp_dir/health.json"; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$ready" != "1" ]]; then
+  cat "$tmp_dir/server.log"
+  echo "Local studio did not start."
+  exit 1
+fi
+
+curl -fsS "http://127.0.0.1:18787/" >"$tmp_dir/studio.html"
+grep -q "RustKlap Studio" "$tmp_dir/studio.html"
+
+curl -fsS -X POST -H "Content-Type: text/plain" \
+  --data-binary @"$tmp_dir/source.srt" \
+  "http://127.0.0.1:18787/api/transcript?job=ci-smoke" >/dev/null
+
+curl -fsS -X POST -H "Content-Type: application/octet-stream" \
+  --data-binary @"$tmp_dir/source.mp4" \
+  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12" \
+  >"$tmp_dir/server-result.json"
+
+grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
+curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01.mp4" \
+  -o "$tmp_dir/server-clip.mp4"
+test -s "$tmp_dir/server-clip.mp4"
+ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-clip.mp4" >/dev/null
+
+echo "RustKlap CLI and local browser API smoke tests passed."
