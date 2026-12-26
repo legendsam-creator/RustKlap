@@ -230,7 +230,6 @@
       const count = Math.min(30, Math.max(1, Number($('clipCount').value)||5));
       const minSeconds = Math.min(180, Math.max(5, Number($('minSeconds').value)||25));
       const maxSeconds = Math.min(180, Math.max(minSeconds, Number($('maxSeconds').value)||55));
-      const job = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+'-'+Math.random().toString(16).slice(2)).replaceAll('-','');
       const button = $('processButton');
       button.disabled = true;
       $('progressWrap').style.display = 'block';
