@@ -26,7 +26,7 @@ rm -rf "$extract_dir"
 mkdir -p "$extract_dir"
 unzip -q "$archive_path" -d "$extract_dir"
 echo "Unpacked FFmpeg archive; top-level entries:"
-find "$extract_dir" -mindepth 1 -maxdepth 3 -print | head -n 30
+find "$extract_dir" -mindepth 1 -maxdepth 3 -print | sed -n "1,30p"
 ffmpeg_path="$(find "$extract_dir" -type f -iname 'ffmpeg.exe' -print -quit)"
 if [[ -z "$ffmpeg_path" ]]; then
   echo "The pinned FFmpeg archive does not contain bin/ffmpeg.exe."
