@@ -29,6 +29,7 @@ struct Options {
     feedback_file: Option<PathBuf>,
     keep_editable: bool,
     face_tracking: bool,
+    scene_aware: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -118,7 +119,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         .transpose()?
         .unwrap_or_default();
     let feedback = parse_feedback_records(&feedback_text);
-    let ranked = find_candidates_with_preferences(
+    let mut ranked = find_candidates_with_preferences(
         &cues,
         duration,
         options.min_seconds,
@@ -126,6 +127,23 @@ fn run() -> Result<(), Box<dyn Error>> {
         &options.prompt,
         &feedback,
     );
+    if options.scene_aware {
+        match detect_scene_boundaries(&input) {
+            Ok(boundaries) => {
+                println!("Scene-aware scan detected {} potential scene boundaries.", boundaries.len());
+                ranked = snap_candidates_to_scene_boundaries(
+                    ranked,
+                    &boundaries,
+                    options.min_seconds,
+                    options.max_seconds,
+                    duration,
+                );
+            }
+            Err(error) => {
+                eprintln!("Scene-aware scan unavailable ({error}); keeping transcript-based clip timing.");
+            }
+        }
+    }
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
         return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
@@ -164,6 +182,100 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn detect_scene_boundaries(input: &Path) -> Result<Vec<f64>, Box<dyn Error>> {
+    // Sample at 2 fps before evaluating FFmpeg's scene score to limit the
+    // extra decode workload. This is a boundary hint, not frame-perfect editing.
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-i"])
+        .arg(input)
+        .args([
+            "-an",
+            "-vf",
+            "fps=2,select='gt(scene,0.30)',showinfo",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "FFmpeg scene scan failed: {}",
+            String::from_utf8_lossy(&output.stderr).chars().take(800).collect::<String>()
+        )
+        .into());
+    }
+    Ok(parse_scene_times(&String::from_utf8_lossy(&output.stderr)))
+}
+
+fn parse_scene_times(log: &str) -> Vec<f64> {
+    let mut times = Vec::new();
+    for line in log.lines() {
+        for token in line.split_whitespace() {
+            if let Some(value) = token.strip_prefix("pts_time:") {
+                if let Ok(seconds) = value.parse::<f64>() {
+                    if seconds.is_finite() && seconds >= 0.0 {
+                        times.push(seconds);
+                    }
+                }
+            }
+        }
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    times.dedup_by(|a, b| (*a - *b).abs() < 0.1);
+    times
+}
+
+fn snap_candidates_to_scene_boundaries(
+    mut candidates: Vec<Candidate>,
+    boundaries: &[f64],
+    min_seconds: f64,
+    max_seconds: f64,
+    media_duration: f64,
+) -> Vec<Candidate> {
+    if boundaries.is_empty() {
+        return candidates;
+    }
+
+    for candidate in &mut candidates {
+        let original_start = candidate.start;
+        let original_end = candidate.end;
+        let nearest = |time: f64| {
+            boundaries
+                .iter()
+                .copied()
+                .filter(|boundary| (*boundary - time).abs() <= 1.0)
+                .min_by(|a, b| {
+                    (*a - time)
+                        .abs()
+                        .partial_cmp(&(*b - time).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        };
+        let snapped_start = nearest(original_start).unwrap_or(original_start);
+        let snapped_end = nearest(original_end).unwrap_or(original_end);
+        let snapped_duration = snapped_end - snapped_start;
+        if snapped_start >= 0.0
+            && snapped_end <= media_duration
+            && snapped_duration >= min_seconds
+            && snapped_duration <= max_seconds
+            && snapped_end > snapped_start
+        {
+            let moved_edges = usize::from((snapped_start - original_start).abs() > 0.01)
+                + usize::from((snapped_end - original_end).abs() > 0.01);
+            candidate.start = snapped_start;
+            candidate.end = snapped_end;
+            candidate.score += moved_edges as f64 * 0.25;
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    candidates
+}
+
 fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     let input = args.first().ok_or("Missing input video path")?;
     if input.starts_with('-') {
@@ -188,6 +300,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         feedback_file: None,
         keep_editable: false,
         face_tracking: false,
+        scene_aware: false,
     };
 
     let mut index = 1;
@@ -200,6 +313,11 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         }
         if flag == "--face-tracking" {
             options.face_tracking = true;
+            index += 1;
+            continue;
+        }
+        if flag == "--scene-aware" {
+            options.scene_aware = true;
             index += 1;
             continue;
         }
@@ -880,6 +998,7 @@ OPTIONS:
   --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
   --face-tracking              Track a dominant face for automatic crop framing (CPU-heavy)
+  --scene-aware                Scan at 2 fps and snap nearby clip edges to scene cuts
   --editable                  Keep clean intermediates for later edits
 
 EXAMPLE:
@@ -900,6 +1019,7 @@ NOTES:
   --language applies to local Whisper only; Kiswahili needs a multilingual model (not *.en.bin).
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
   --face-tracking follows a dominant detected face; it is not speaker recognition.
+  --scene-aware performs an extra low-rate FFmpeg scan and snaps edges within 1 second only when duration remains valid.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 
@@ -923,6 +1043,48 @@ mod caption_tests {
         assert!(build_crop_x_expression(&[]).contains("(iw-ow)/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.5)]).contains("iw*0.50000-ow/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.25), (2.0, 0.75)]).contains("lt(t,2.000)"));
+    }
+
+    #[test]
+    fn scene_parser_reads_sorted_unique_ffmpeg_timestamps() {
+        let log = "[Parsed_showinfo_1] n: 0 pts_time:5.000000 fmt=yuv420p\n[Parsed_showinfo_1] n: 1 pts_time:10.500000 fmt=yuv420p\n[Parsed_showinfo_1] n: 2 pts_time:5.000000 fmt=yuv420p\n";
+        assert_eq!(parse_scene_times(log), vec![5.0, 10.5]);
+    }
+
+    #[test]
+    fn scene_snapping_moves_nearby_edges_when_duration_stays_valid() {
+        let candidates = vec![Candidate {
+            start: 1.6,
+            end: 7.4,
+            score: 4.0,
+            excerpt: "a useful clip".to_string(),
+        }];
+        let snapped = snap_candidates_to_scene_boundaries(candidates, &[2.0, 7.0], 5.0, 8.0, 20.0);
+        assert_eq!(snapped.len(), 1);
+        assert!((snapped[0].start - 2.0).abs() < 0.001);
+        assert!((snapped[0].end - 7.0).abs() < 0.001);
+        assert!(snapped[0].score > 4.0);
+    }
+
+    #[test]
+    fn scene_snapping_keeps_original_range_when_it_breaks_duration_limits() {
+        let candidates = vec![Candidate {
+            start: 1.0,
+            end: 6.0,
+            score: 2.0,
+            excerpt: "a useful clip".to_string(),
+        }];
+        let snapped = snap_candidates_to_scene_boundaries(candidates, &[1.8], 5.0, 5.5, 20.0);
+        assert!((snapped[0].start - 1.0).abs() < 0.001);
+        assert!((snapped[0].end - 6.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn scene_aware_flag_is_optional_and_off_by_default() {
+        let default = parse_args(&["video.mp4".to_string()]).unwrap();
+        assert!(!default.scene_aware);
+        let enabled = parse_args(&["video.mp4".to_string(), "--scene-aware".to_string()]).unwrap();
+        assert!(enabled.scene_aware);
     }
 
     #[test]

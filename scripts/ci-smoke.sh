@@ -42,6 +42,7 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --caption-style punchy --focus-x 58 --quality light \
   --prompt "surprising result" \
   --hook-title "The big reveal" \
+  --scene-aware \
   --out "$tmp_dir/cli-output"
 
 clip="$tmp_dir/cli-output/clip_01.mp4"
@@ -96,6 +97,7 @@ curl -fsS "http://127.0.0.1:18787/" >"$tmp_dir/studio.html"
 grep -q "RustKlap Studio" "$tmp_dir/studio.html"
 grep -q 'id="uiLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="transcriptLanguage"' "$tmp_dir/studio.html"
+grep -q 'id="sceneAware"' "$tmp_dir/studio.html"
 grep -q 'value="sw">Kiswahili' "$tmp_dir/studio.html"
 grep -q 'rustklap-language' "$tmp_dir/studio.html"
 
@@ -105,7 +107,7 @@ curl -fsS -X POST -H "Content-Type: text/plain" \
 
 curl -fsS -X POST -H "Content-Type: application/octet-stream" \
   --data-binary @"$tmp_dir/source.mp4" \
-  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true&language=sw&hook_title=The%20big%20reveal" \
+  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true&language=sw&scene_aware=true&hook_title=The%20big%20reveal" \
   >"$tmp_dir/server-result.json"
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"

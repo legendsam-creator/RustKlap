@@ -301,6 +301,10 @@ fn handle_connection(
                 .get("face_tracking")
                 .map(|value| value == "true")
                 .unwrap_or(false);
+            let scene_aware = params
+                .get("scene_aware")
+                .map(|value| value == "true")
+                .unwrap_or(false);
             let language = params.get("language").map(String::as_str).unwrap_or("en");
             let hook_title = params
                 .get("hook_title")
@@ -368,6 +372,9 @@ fn handle_connection(
             }
             if face_tracking {
                 command.arg("--face-tracking");
+            }
+            if scene_aware {
+                command.arg("--scene-aware");
             }
             let feedback_path = data_dir.join("preferences").join("feedback.tsv");
             if feedback_path.is_file() {
