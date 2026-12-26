@@ -195,20 +195,9 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
         .min(5) as f64;
     let has_complete_ending = text.trim_end().ends_with(['.', '?', '!']);
     let has_opening_pattern = [
-        "here's why",
-        "here is why",
-        "this is why",
-        "the reason",
-        "what happens",
-        "how to",
-        "the truth",
-        "the problem",
-        "kwa nini",
-        "jinsi ya",
-        "hii ndiyo sababu",
-        "hii ndio sababu",
-        "ukweli ni kwamba",
-        "tatizo ni",
+        "here's why", "here is why", "this is why", "the reason", "what happens",
+        "how to", "the truth", "the problem", "kwa nini", "jinsi ya",
+        "hii ndiyo sababu", "hii ndio sababu", "ukweli ni kwamba", "tatizo ni",
         "suluhisho ni",
     ]
     .iter()
@@ -231,8 +220,8 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     };
     let coverage = (cue_count as f64 / (duration / 3.0).max(1.0)).min(1.0);
 
-    // Explainable transcript-only ranking. It is not a trained model and
-    // does not infer virality, factual accuracy, or audience retention.
+    // Explainable transcript-only baseline. The window-level scorer below adds
+    // temporal structure, specificity, and transcript-boundary quality.
     let mut score = distinct_hook_hits * 1.8
         + contrast_hits * 1.7
         + causal_hits * 1.25
@@ -257,6 +246,157 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     }
     score -= filler_hits * 0.8;
     score.max(0.0)
+}
+
+fn tokenize_highlight_text(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '\'')
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn has_any_token(words: &[String], terms: &[&str]) -> bool {
+    words.iter().any(|word| terms.contains(&word.as_str()))
+}
+
+fn phase_text(cues: &[&Cue], start: f64, end: f64) -> String {
+    cues.iter()
+        .filter(|cue| {
+            let midpoint = (cue.start + cue.end) / 2.0;
+            midpoint >= start && midpoint < end
+        })
+        .map(|cue| cue.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A structured, explainable transcript score. It rewards a clear opening,
+/// a development/pivot, and a closing payoff instead of simply counting
+/// attention words anywhere in a window.
+fn score_highlight_window(
+    cues: &[&Cue],
+    start: f64,
+    end: f64,
+    document_frequency: &std::collections::HashMap<String, usize>,
+    corpus_cues: usize,
+) -> f64 {
+    if cues.is_empty() || end <= start {
+        return 0.0;
+    }
+
+    const HOOK_TERMS: &[&str] = &[
+        "why", "how", "what", "secret", "mistake", "truth", "problem", "surprising",
+        "imagine", "remember", "nini", "siri", "kosa", "ukweli", "tatizo", "ajabu",
+        "kwa", "jinsi", "fikiria", "gundua",
+    ];
+    const PIVOT_TERMS: &[&str] = &[
+        "but", "however", "although", "yet", "instead", "because", "therefore",
+        "lakini", "ingawa", "badala", "sababu", "hivyo", "maana",
+    ];
+    const PAYOFF_TERMS: &[&str] = &[
+        "therefore", "solution", "answer", "result", "finally", "learned", "works",
+        "changed", "improved", "understand", "matokeo", "suluhisho", "jibu",
+        "hatimaye", "imebadilika", "imeboreshwa", "elewa", "funzo",
+    ];
+    const LOW_INFORMATION: &[&str] = &[
+        "the", "and", "that", "this", "with", "from", "have", "has", "was", "were",
+        "are", "you", "your", "for", "but", "not", "they", "them", "then", "when",
+        "what", "how", "kwa", "na", "ya", "wa", "ni", "za", "zao", "hiyo", "hii",
+        "sana", "pia", "kama", "kwamba", "katika", "hivyo", "ndiyo", "ndio", "sisi",
+        "wewe", "mimi", "yeye", "wao", "kila", "kuwa",
+    ];
+
+    let duration = end - start;
+    let full_text = cues.iter().map(|cue| cue.text.as_str()).collect::<Vec<_>>().join(" ");
+    let words = tokenize_highlight_text(&full_text);
+    if words.is_empty() {
+        return 0.0;
+    }
+
+    let opening = phase_text(cues, start, start + duration * 0.30);
+    let middle = phase_text(cues, start + duration * 0.25, start + duration * 0.78);
+    let closing = phase_text(cues, start + duration * 0.70, end);
+    let opening_words = tokenize_highlight_text(&opening);
+    let middle_words = tokenize_highlight_text(&middle);
+    let closing_words = tokenize_highlight_text(&closing);
+
+    let opening_hook = has_any_token(&opening_words, HOOK_TERMS)
+        || opening.contains('?')
+        || [
+            "here's why", "here is why", "this is why", "the truth", "the problem",
+            "kwa nini", "jinsi ya", "ukweli ni kwamba", "tatizo ni",
+        ]
+        .iter()
+        .any(|phrase| opening.to_lowercase().contains(phrase));
+    let development = has_any_token(&middle_words, PIVOT_TERMS)
+        || middle.contains('?')
+        || middle.to_lowercase().contains("on the other hand")
+        || middle.to_lowercase().contains("kwa upande mwingine");
+    let payoff = has_any_token(&closing_words, PAYOFF_TERMS)
+        || closing.to_lowercase().contains("in the end")
+        || closing.to_lowercase().contains("mwishowe");
+
+    let arc_parts = [opening_hook, development, payoff].iter().filter(|part| **part).count();
+    let mut structure_score = (opening_hook as u8 as f64) * 3.0
+        + (development as u8 as f64) * 2.5
+        + (payoff as u8 as f64) * 3.5;
+    if arc_parts >= 2 {
+        structure_score += 3.0;
+    }
+    if arc_parts == 3 {
+        structure_score += 3.5;
+    }
+
+    // Reward words that distinguish this window from the rest of the source.
+    // This is document-frequency weighting, not embedding-based semantics.
+    let mut unique_words = words.clone();
+    unique_words.sort_unstable();
+    unique_words.dedup();
+    let rare_terms = unique_words
+        .iter()
+        .filter(|word| word.chars().count() >= 4 && !LOW_INFORMATION.contains(&word.as_str()))
+        .map(|word| {
+            let seen = *document_frequency.get(word).unwrap_or(&1);
+            ((corpus_cues as f64 + 1.0) / (seen as f64 + 1.0)).ln()
+        })
+        .collect::<Vec<_>>();
+    let specificity = if rare_terms.is_empty() {
+        0.0
+    } else {
+        (rare_terms.iter().sum::<f64>() / rare_terms.len() as f64 * 2.4).clamp(0.0, 4.5)
+    };
+
+    let total_cue_seconds = cues
+        .iter()
+        .map(|cue| (cue.end.min(end) - cue.start.max(start)).max(0.0))
+        .sum::<f64>();
+    let speech_coverage = (total_cue_seconds / duration).clamp(0.0, 1.0);
+    let mut gaps = Vec::new();
+    let mut ordered = cues.to_vec();
+    ordered.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(Ordering::Equal));
+    for pair in ordered.windows(2) {
+        let gap = (pair[1].start - pair[0].end).max(0.0);
+        gaps.push(gap);
+    }
+    let largest_gap = gaps.iter().copied().fold(0.0_f64, f64::max);
+    let continuity_score = speech_coverage * 3.5 - (largest_gap - 1.4).max(0.0).min(4.0) * 0.75;
+
+    let first = ordered.first().expect("non-empty cue window");
+    let last = ordered.last().expect("non-empty cue window");
+    let opening_gap = (first.start - start).max(0.0);
+    let closing_gap = (end - last.end).max(0.0);
+    let clipped_start = first.start < start - 0.25;
+    let clipped_end = last.end > end + 0.25;
+    let boundary_penalty = (opening_gap - 1.5).max(0.0).min(3.0) * 0.8
+        + (closing_gap - 1.8).max(0.0).min(3.0) * 0.7
+        + (clipped_start as u8 as f64) * 1.5
+        + (clipped_end as u8 as f64) * 1.5;
+
+    let legacy = text_score(&full_text, cues.len(), duration) * 0.55;
+    let completion_bonus = if full_text.trim_end().ends_with(['.', '?', '!']) { 0.8 } else { 0.0 };
+    (legacy + structure_score + specificity + continuity_score + completion_bonus - boundary_penalty)
+        .max(0.0)
 }
 
 /// Rank transcript windows, optionally preferring transcript language matching a topic prompt.
@@ -300,6 +440,16 @@ pub fn find_candidates_with_preferences(
         vec![min_len, (min_len + max_len) / 2.0, max_len]
     };
 
+    let mut document_frequency = std::collections::HashMap::<String, usize>::new();
+    for cue in cues {
+        let mut terms = tokenize_highlight_text(&cue.text);
+        terms.sort_unstable();
+        terms.dedup();
+        for term in terms {
+            *document_frequency.entry(term).or_insert(0) += 1;
+        }
+    }
+
     let mut candidates = Vec::new();
     for start in starts {
         for length in &lengths {
@@ -319,8 +469,13 @@ pub fn find_candidates_with_preferences(
                 .map(|cue| cue.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let score = text_score(&text, included.len(), *length)
-                + prompt_relevance_score(&text, prompt)
+            let score = score_highlight_window(
+                &included,
+                start,
+                end,
+                &document_frequency,
+                cues.len(),
+            ) + prompt_relevance_score(&text, prompt)
                 + feedback_relevance_score(&text, feedback);
             let excerpt = text.chars().take(180).collect::<String>();
             candidates.push(Candidate {
@@ -675,6 +830,38 @@ mod tests {
         let parsed = parse_feedback_records(&line);
         assert_eq!(parsed.len(), 1);
         assert!(parsed[0].terms.contains(&"battery".to_string()));
+    }
+
+    #[test]
+    fn structured_ranker_rewards_a_temporal_hook_development_payoff_arc() {
+        let strong = vec![
+            Cue { start: 1.0, end: 4.0, text: "Why do most solar batteries fail?".to_string() },
+            Cue { start: 11.0, end: 15.0, text: "But the real reason is heat, because the cells degrade under high temperatures.".to_string() },
+            Cue { start: 24.0, end: 28.0, text: "The answer is insulation; this solution can improve battery life.".to_string() },
+        ];
+        let weak = vec![
+            Cue { start: 1.0, end: 4.0, text: "Today we are discussing a topic.".to_string() },
+            Cue { start: 11.0, end: 15.0, text: "We will continue with some more information.".to_string() },
+            Cue { start: 24.0, end: 28.0, text: "That is what we wanted to talk about today.".to_string() },
+        ];
+        let strong_refs = strong.iter().collect::<Vec<_>>();
+        let weak_refs = weak.iter().collect::<Vec<_>>();
+        let frequencies = std::collections::HashMap::new();
+        let strong_score = score_highlight_window(&strong_refs, 0.0, 30.0, &frequencies, 20);
+        let weak_score = score_highlight_window(&weak_refs, 0.0, 30.0, &frequencies, 20);
+        assert!(strong_score > weak_score, "strong={strong_score}, weak={weak_score}");
+    }
+
+    #[test]
+    fn structured_ranker_recognizes_kiswahili_story_phases() {
+        let cues = vec![
+            Cue { start: 1.0, end: 4.0, text: "Kwa nini betri nyingi hushindwa?".to_string() },
+            Cue { start: 11.0, end: 15.0, text: "Lakini sababu kuu ni joto, kwa sababu seli huharibika.".to_string() },
+            Cue { start: 24.0, end: 28.0, text: "Suluhisho ni kuhifadhi betri vizuri; hatimaye maisha yake yanaongezeka.".to_string() },
+        ];
+        let refs = cues.iter().collect::<Vec<_>>();
+        let score = score_highlight_window(&refs, 0.0, 30.0, &std::collections::HashMap::new(), 20);
+        assert!(score > 15.0, "score={score}");
     }
 
     #[test]

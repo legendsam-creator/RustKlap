@@ -312,7 +312,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             index += 1;
             continue;
         }
-        if flag == "--face-tracking" {
+        if flag == "--face-tracking" || flag == "--speaker-aware" {
             options.face_tracking = true;
             index += 1;
             continue;
@@ -522,9 +522,67 @@ fn build_crop_x_expression(samples: &[(f64, f64)]) -> String {
 }
 
 #[cfg(feature = "face-tracking")]
+fn face_region_signature(
+    frame: &rsface::image::GrayImage,
+    face: &rsface::face::Detection,
+    y_start: f64,
+    y_end: f64,
+    columns: usize,
+    rows: usize,
+) -> Vec<u8> {
+    let x_start = face.x as f64 + face.w as f64 * 0.20;
+    let x_end = face.x as f64 + face.w as f64 * 0.80;
+    let y_top = face.y as f64 + face.h as f64 * y_start;
+    let y_bottom = face.y as f64 + face.h as f64 * y_end;
+    let mut samples = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
+            let x = (x_start + (column as f64 + 0.5) / columns as f64 * (x_end - x_start))
+                .round() as usize;
+            let y = (y_top + (row as f64 + 0.5) / rows as f64 * (y_bottom - y_top))
+                .round() as usize;
+            if x < frame.width() && y < frame.height() {
+                samples.push(frame[(x, y)]);
+            } else {
+                samples.push(0);
+            }
+        }
+    }
+    samples
+}
+
+#[cfg(feature = "face-tracking")]
+fn average_pixel_difference(previous: &[u8], current: &[u8]) -> f64 {
+    if previous.is_empty() || previous.len() != current.len() {
+        return 0.0;
+    }
+    previous
+        .iter()
+        .zip(current)
+        .map(|(left, right)| (*left as f64 - *right as f64).abs())
+        .sum::<f64>()
+        / previous.len() as f64
+}
+
+#[cfg(feature = "face-tracking")]
+fn lip_motion_score(
+    previous_mouth: &[u8],
+    current_mouth: &[u8],
+    previous_control: &[u8],
+    current_control: &[u8],
+) -> f64 {
+    // Subtract upper-face/background movement to reduce false positives
+    // caused by head turns, lighting shifts, and camera movement.
+    let mouth_delta = average_pixel_difference(previous_mouth, current_mouth);
+    let control_delta = average_pixel_difference(previous_control, current_control);
+    (mouth_delta - control_delta * 0.72).max(0.0)
+}
+
+#[cfg(feature = "face-tracking")]
 fn face_tracking_crop_expression(
     input: &Path,
     candidate: &Candidate,
+    cues: &[Cue],
     output: &Path,
     index: usize,
 ) -> Result<Option<String>, Box<dyn Error>> {
@@ -540,7 +598,24 @@ fn face_tracking_crop_expression(
         observations: Vec<(f64, f64)>,
     }
 
-    const SAMPLE_INTERVAL: f64 = 2.0;
+    #[derive(Clone)]
+    struct PreviousFaceRegions {
+        mouth: Vec<u8>,
+        control: Vec<u8>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct FrameFace {
+        id: u32,
+        center: f64,
+        area: f64,
+        mouth_motion: f64,
+    }
+
+    // 2 fps gives mouth movement a usable temporal signal without decoding
+    // every frame. Frames are downscaled before the CPU-only Haar scan.
+    const SAMPLE_INTERVAL: f64 = 0.5;
+    const MIN_MOUTH_MOTION: f64 = 2.8;
     let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
     if frame_dir.exists() {
         fs::remove_dir_all(&frame_dir)?;
@@ -557,7 +632,7 @@ fn face_tracking_crop_expression(
         .arg(format!("{duration:.3}"))
         .args([
             "-vf",
-            "fps=1/2,scale=480:-2:flags=area,format=gray",
+            "fps=2,scale=480:-2:flags=area,format=gray",
             "-start_number",
             "0",
             "-c:v",
@@ -570,7 +645,7 @@ fn face_tracking_crop_expression(
     if !extraction.status.success() {
         let _ = fs::remove_dir_all(&frame_dir);
         return Err(format!(
-            "FFmpeg could not extract face-tracking frames: {}",
+            "FFmpeg could not extract speaker-aware framing frames: {}",
             String::from_utf8_lossy(&extraction.stderr)
         )
         .into());
@@ -599,33 +674,130 @@ fn face_tracking_crop_expression(
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, TrackSummary> = HashMap::new();
+    let mut previous_regions: HashMap<u32, PreviousFaceRegions> = HashMap::new();
+    let mut crop_path: Vec<(f64, f64)> = Vec::new();
+    let mut previous_speaker: Option<u32> = None;
+    let mut confident_speaker_samples = 0usize;
+    let mut speaker_switches = 0usize;
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
         let mut frame_file = File::open(frame_path)?;
         let frame = read_pgm(&mut frame_file)?;
-        if frame.width() == 0 {
+        if frame.width() == 0 || frame.height() == 0 {
             continue;
         }
-        let sample_width = frame.width() as f64;
+        let timestamp = frame_index as f64 * SAMPLE_INTERVAL;
+        let media_timestamp = candidate.start + timestamp;
+        // Transcript timing acts as a lightweight speech-activity window.
+        // It does not prove that the visible person is speaking.
+        let dialogue_active = cues.iter().any(|cue| {
+            cue.start <= media_timestamp + 0.18 && cue.end >= media_timestamp - 0.18
+        });
+
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
-        let timestamp = frame_index as f64 * SAMPLE_INTERVAL;
+        let mut frame_faces = Vec::new();
+
         for face in tracked {
             let area = face.rect.area();
-            if area < 400 {
+            if area < 400 || face.rect.w < 24 || face.rect.h < 24 {
                 continue;
             }
-            let center = face.rect.center().0 as f64 / sample_width;
+            let center = face.rect.center().0 as f64 / frame.width() as f64;
+            let mouth = face_region_signature(&frame, &face.rect, 0.56, 0.88, 8, 4);
+            let control = face_region_signature(&frame, &face.rect, 0.24, 0.48, 8, 3);
+            let motion = previous_regions
+                .insert(
+                    face.id,
+                    PreviousFaceRegions {
+                        mouth: mouth.clone(),
+                        control: control.clone(),
+                    },
+                )
+                .map(|previous| {
+                    lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
+                })
+                .unwrap_or(0.0);
+
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
+            frame_faces.push(FrameFace {
+                id: face.id,
+                center: center.clamp(0.0, 1.0),
+                area: area as f64,
+                mouth_motion: if dialogue_active { motion } else { 0.0 },
+            });
         }
+
+        if frame_faces.is_empty() {
+            continue;
+        }
+
+        let largest_face = frame_faces
+            .iter()
+            .max_by(|left, right| {
+                left.area
+                    .partial_cmp(&right.area)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .copied()
+            .expect("non-empty frame face list");
+        let mut chosen = largest_face;
+
+        if dialogue_active {
+            let mut by_motion = frame_faces
+                .iter()
+                .filter(|face| face.mouth_motion >= MIN_MOUTH_MOTION)
+                .copied()
+                .collect::<Vec<_>>();
+            by_motion.sort_by(|left, right| {
+                right
+                    .mouth_motion
+                    .partial_cmp(&left.mouth_motion)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+
+            if let Some(best) = by_motion.first().copied() {
+                let second_score = by_motion.get(1).map(|face| face.mouth_motion);
+                let clearly_dominant = second_score
+                    .map(|second| best.mouth_motion >= second * 1.18 + 0.5)
+                    .unwrap_or(true);
+                let previous_face = previous_speaker
+                    .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
+                let stable_previous = previous_face
+                    .filter(|face| best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.22);
+                let speaker = stable_previous.or_else(|| {
+                    if clearly_dominant {
+                        Some(best)
+                    } else {
+                        None
+                    }
+                });
+
+                if let Some(speaker) = speaker {
+                    if previous_speaker.is_some_and(|previous| previous != speaker.id) {
+                        speaker_switches += 1;
+                    }
+                    previous_speaker = Some(speaker.id);
+                    chosen = speaker;
+                    confident_speaker_samples += 1;
+                } else {
+                    previous_speaker = None;
+                }
+            } else {
+                previous_speaker = None;
+            }
+        }
+
+        // Every sampled frame contributes a target. When the active-speaker
+        // signal is weak, the largest visible face is the conservative fallback.
+        crop_path.push((timestamp, chosen.center));
     }
     let _ = fs::remove_dir_all(&frame_dir);
 
-    // A single isolated box is not a track. Require a face to survive at
-    // least one consecutive sample association before it can steer framing.
-    let Some((_, summary)) = track_summaries
+    // Reject short-lived detections. They are not reliable framing targets.
+    let Some((_, dominant_summary)) = track_summaries
         .into_iter()
         .filter(|(_, track)| track.observations.len() >= 2)
         .max_by(|left, right| {
@@ -636,12 +808,20 @@ fn face_tracking_crop_expression(
         })
     else {
         eprintln!(
-            "[face-tracking] No persistent face was detected in clip {index:02}; using manual crop focus."
+            "[speaker-framing] No persistent face was detected in clip {index:02}; using manual crop focus."
         );
         return Ok(None);
     };
 
-    let mut observations = summary.observations;
+    let using_speaker_path = confident_speaker_samples >= 3;
+    let mut observations = if using_speaker_path {
+        crop_path
+    } else {
+        eprintln!(
+            "[speaker-framing] Speech/mouth-motion confidence was low for clip {index:02}; falling back to dominant-face framing."
+        );
+        dominant_summary.observations
+    };
     observations.sort_by(|left, right| {
         left.0
             .partial_cmp(&right.0)
@@ -659,10 +839,19 @@ fn face_tracking_crop_expression(
             (point.0, average)
         })
         .collect::<Vec<_>>();
-    eprintln!(
-        "[face-tracking] Using the dominant face track for clip {index:02} ({} sampled positions).",
-        smoothed.len()
-    );
+
+    if using_speaker_path {
+        eprintln!(
+            "[speaker-framing] Used subtitle-timed mouth-motion estimates in clip {index:02} ({} confident samples, {} speaker changes).",
+            confident_speaker_samples,
+            speaker_switches
+        );
+    } else {
+        eprintln!(
+            "[speaker-framing] Using the dominant persistent face in clip {index:02} ({} sampled positions).",
+            smoothed.len()
+        );
+    }
     Ok(Some(build_crop_x_expression(&smoothed)))
 }
 
@@ -670,6 +859,7 @@ fn face_tracking_crop_expression(
 fn face_tracking_crop_expression(
     _input: &Path,
     _candidate: &Candidate,
+    _cues: &[Cue],
     _output: &Path,
     _index: usize,
 ) -> Result<Option<String>, Box<dyn Error>> {
@@ -724,7 +914,7 @@ fn render_clip(
 
     let clip_name = format!("clip_{index:02}.mp4");
     let crop_x = if settings.face_tracking {
-        face_tracking_crop_expression(input, candidate, output, index)?
+        face_tracking_crop_expression(input, candidate, cues, output, index)?
             .unwrap_or_else(|| format!("(iw-ow)*{:.2}/100", settings.focus_x))
     } else {
         format!("(iw-ow)*{:.2}/100", settings.focus_x)
@@ -981,7 +1171,8 @@ OPTIONS:
   --prompt <text>              Boost windows with matching transcript keywords
   --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
-  --face-tracking              Track a dominant face for automatic crop framing (CPU-heavy)
+  --speaker-aware              Estimate the visible active speaker from SRT timing + mouth motion (experimental)
+  --face-tracking              Alias for --speaker-aware (legacy flag)
   --scene-aware                Scan at 2 fps and snap nearby clip edges to scene cuts
   --editable                  Keep clean intermediates for later edits
 
@@ -995,15 +1186,15 @@ REQUIREMENTS:
 
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
-  --focus-x sets manual crop; --face-tracking optionally follows the largest detected face.
-  Face tracking is experimental and does not identify the active speaker.
+  --focus-x sets manual crop; --speaker-aware follows likely speaking faces when confidence is high.
+  Speaker framing uses subtitle timing and visual mouth motion; it is not voice diarization or identity recognition.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
   --hook-title is a visual opening overlay; it does not alter the transcript.
   --language applies to local Whisper only; Kiswahili needs a multilingual model (not *.en.bin).
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
-  --face-tracking follows a dominant detected face; it is not speaker recognition.
+  --speaker-aware is experimental; when its visual speech signal is weak, dominant-face framing is used.
   --scene-aware performs an extra low-rate FFmpeg scan and snaps edges within 1 second only when duration remains valid.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
@@ -1028,6 +1219,43 @@ mod caption_tests {
         assert!(build_crop_x_expression(&[]).contains("(iw-ow)/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.5)]).contains("iw*0.50000-ow/2"));
         assert!(build_crop_x_expression(&[(0.0, 0.25), (2.0, 0.75)]).contains("lt(t,2.000)"));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn mouth_motion_score_rejects_uniform_head_or_camera_movement() {
+        let previous_mouth = [20, 30, 40, 50];
+        let current_mouth = [80, 90, 100, 110];
+        let previous_control = [20, 30, 40, 50];
+        let current_control = [80, 90, 100, 110];
+        assert_eq!(
+            lip_motion_score(&previous_mouth, &current_mouth, &previous_control, &current_control),
+            0.0
+        );
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn mouth_motion_score_keeps_localized_lower_face_movement() {
+        let previous_mouth = [20, 20, 20, 20];
+        let current_mouth = [60, 70, 50, 80];
+        let previous_control = [20, 20, 20, 20];
+        let current_control = [22, 21, 19, 20];
+        assert!(lip_motion_score(&previous_mouth, &current_mouth, &previous_control, &current_control) > 20.0);
+    }
+
+    #[test]
+    fn speaker_aware_flag_and_legacy_flag_both_enable_framing() {
+        let current = parse_args(&[
+            "video.mp4".to_string(),
+            "--speaker-aware".to_string(),
+        ]).unwrap();
+        let legacy = parse_args(&[
+            "video.mp4".to_string(),
+            "--face-tracking".to_string(),
+        ]).unwrap();
+        assert!(current.face_tracking);
+        assert!(legacy.face_tracking);
     }
 
     #[test]
