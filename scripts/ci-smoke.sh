@@ -46,7 +46,7 @@ clip="$tmp_dir/cli-output/clip_01.mp4"
 test -s "$clip"
 test -s "$tmp_dir/cli-output/captions_01.srt"
 test -s "$tmp_dir/cli-output/captions_01.ass"
-grep -Fq '{\\kf' "$tmp_dir/cli-output/captions_01.ass"
+grep -Fq '{\kf' "$tmp_dir/cli-output/captions_01.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/cli-output/captions_01.ass"
 test -s "$tmp_dir/cli-output/manifest.csv"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip")" = "720x1280"
@@ -82,7 +82,7 @@ curl -fsS -X POST -H "Content-Type: application/octet-stream" \
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/captions_01.ass" -o "$tmp_dir/server-captions.ass"
-grep -Fq '{\\kf' "$tmp_dir/server-captions.ass"
+grep -Fq '{\kf' "$tmp_dir/server-captions.ass"
 grep -q 'PlayResX: 720' "$tmp_dir/server-captions.ass"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01.mp4" \
   -o "$tmp_dir/server-clip.mp4"
