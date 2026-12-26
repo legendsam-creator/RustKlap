@@ -207,6 +207,11 @@ fn handle_connection(
             let count = query_number(&params, "count", 5usize, 1, 30);
             let min_seconds = query_float(&params, "min_seconds", 25.0, 5.0, 180.0);
             let max_seconds = query_float(&params, "max_seconds", 55.0, min_seconds, 180.0);
+            let focus_x = query_float(&params, "focus_x", 50.0, 0.0, 100.0);
+            let caption_style = params
+                .get("caption_style")
+                .map(String::as_str)
+                .unwrap_or("classic");
             if max_seconds < min_seconds {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -225,7 +230,11 @@ fn handle_connection(
                 .arg("--min-seconds")
                 .arg(format!("{min_seconds:.1}"))
                 .arg("--max-seconds")
-                .arg(format!("{max_seconds:.1}"));
+                .arg(format!("{max_seconds:.1}"))
+                .arg("--caption-style")
+                .arg(caption_style)
+                .arg("--focus-x")
+                .arg(format!("{focus_x:.1}"));
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
             } else if let Some(model) = params.get("whisper_model").filter(|value| !value.trim().is_empty()) {
