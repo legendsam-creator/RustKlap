@@ -539,10 +539,10 @@
             sequenceStatus.textContent = 'Select at least two clips.';
             return;
           }
+          const transition = sequenceTransition.value;
           sequenceButton.disabled = true;
           sequenceStatus.textContent = transition === 'crossfade' ? 'Crossfading video and audio…' : 'Assembling the sequence locally…';
           try {
-            const transition = sequenceTransition.value;
             const params = new URLSearchParams({job:result.job, transition});
             const response = await fetch('/api/sequence?' + params.toString(), {
               method:'POST',
