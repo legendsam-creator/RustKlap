@@ -10,7 +10,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
 - Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
 - Transcript-window highlight ranking and non-overlapping clip selection.
-- 9:16, 1080×1920 MP4 rendering with FFmpeg.
+- 9:16 MP4 rendering with FFmpeg: lightweight 720×1280 by default or standard 1080×1920.
 - Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
@@ -58,7 +58,7 @@ Optional server settings:
 rustklap serve --port 8787 --data rustklap-data
 ```
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme and manual horizontal crop focus.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, and a 720p/1080p render profile. Lightweight 720p is the default.
 
 ## CLI with an existing transcript
 
@@ -70,12 +70,13 @@ rustklap "interview.mp4" \
   --max-seconds 55 \
   --caption-style punchy \
   --focus-x 58 \
+  --quality light \
   --out "rustklap-output"
 ```
 
 Caption styles: `classic`, `punchy`, `clean`.
 
-Crop focus is a percentage from 0 (left) to 100 (right). It is manual framing, not automatic face tracking.
+Crop focus is a percentage from 0 (left) to 100 (right). It is manual framing, not automatic face tracking. The default `light` profile renders 720×1280 to reduce the pixel workload; use `--quality standard` for 1080×1920.
 
 ## Local Whisper
 
