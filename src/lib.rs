@@ -103,64 +103,131 @@ fn strip_srt_tags(input: &str) -> String {
 
 fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     let lower = text.to_lowercase();
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    if words.is_empty() || duration <= 0.0 {
+    let words: Vec<&str> = lower
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '\'')
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() || !duration.is_finite() || duration <= 0.0 {
         return 0.0;
     }
 
     const HOOKS: &[&str] = &[
-        "how",
-        "why",
-        "what",
-        "secret",
-        "mistake",
-        "never",
-        "always",
-        "important",
-        "surprising",
-        "surprise",
-        "because",
-        "problem",
-        "solution",
-        "lesson",
-        "learn",
-        "tip",
-        "trick",
-        "truth",
-        "wrong",
-        "right",
-        "best",
-        "worst",
-        "first",
-        "finally",
-        "instead",
-        "remember",
-        "discover",
-        "imagine",
-        "actually",
-        "danger",
-        "reason",
-        "difference",
-        "three",
-        "five",
-        "step",
-        "steps",
-        "result",
-        "works",
-        "fails",
+        "how", "why", "what", "secret", "mistake", "never", "always", "important",
+        "surprising", "surprise", "problem", "solution", "lesson", "learn", "tip",
+        "trick", "truth", "wrong", "right", "best", "worst", "finally", "instead",
+        "remember", "discover", "imagine", "actually", "danger", "reason",
+        "difference", "result", "fails", "works",
     ];
+    const CONTRAST: &[&str] = &["but", "however", "instead", "although", "yet", "except"];
+    const CAUSAL: &[&str] = &["because", "therefore", "reason", "result", "means", "so"];
+    const PAYOFF: &[&str] = &[
+        "solution", "lesson", "learn", "finally", "discover", "understand", "works",
+        "fails", "changed", "improved", "answer", "result",
+    ];
+    const AUDIENCE: &[&str] = &["you", "your", "we", "our", "i", "my"];
+    const FILLERS: &[&str] = &["um", "uh", "erm", "basically"];
 
-    let hook_hits = HOOKS.iter().filter(|word| lower.contains(**word)).count() as f64;
-    let questions = text.matches('?').count() as f64;
-    let numbers = words
+    let contains_any = |terms: &[&str]| words.iter().any(|word| terms.contains(word));
+    let distinct_hook_hits = HOOKS
         .iter()
-        .filter(|word| word.chars().any(|c| c.is_ascii_digit()))
+        .filter(|term| words.iter().any(|word| word == **term))
         .count() as f64;
-    let lexical = (words.len() as f64 / duration).min(3.0);
+    let contrast_hits = words
+        .iter()
+        .filter(|word| CONTRAST.contains(word))
+        .count()
+        .min(3) as f64;
+    let causal_hits = words
+        .iter()
+        .filter(|word| CAUSAL.contains(word))
+        .count()
+        .min(3) as f64;
+    let payoff_hits = words
+        .iter()
+        .filter(|word| PAYOFF.contains(word))
+        .count()
+        .min(3) as f64;
+    let audience_hits = words
+        .iter()
+        .filter(|word| AUDIENCE.contains(word))
+        .count()
+        .min(5) as f64;
+    let number_hits = words
+        .iter()
+        .filter(|word| word.chars().any(|ch| ch.is_ascii_digit())
+            || matches!(**word, "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"))
+        .count()
+        .min(4) as f64;
+    let filler_hits = words
+        .iter()
+        .filter(|word| FILLERS.contains(word))
+        .count()
+        .min(5) as f64;
+
+    let questions = text.matches('?').count().min(2) as f64;
+    let exclamations = text.matches('!').count().min(2) as f64;
+    let sentences = text
+        .chars()
+        .filter(|ch| matches!(ch, '.' | '?' | '!'))
+        .count()
+        .min(5) as f64;
+    let has_complete_ending = text.trim_end().ends_with(['.', '?', '!']);
+    let has_opening_pattern = [
+        "here's why",
+        "here is why",
+        "this is why",
+        "the reason",
+        "what happens",
+        "how to",
+        "the truth",
+        "the problem",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase));
+
+    let words_per_minute = words.len() as f64 * 60.0 / duration;
+    let density_score = if (95.0..=205.0).contains(&words_per_minute) {
+        5.0
+    } else if words_per_minute < 95.0 {
+        (words_per_minute / 95.0) * 5.0
+    } else {
+        (5.0 - ((words_per_minute - 205.0) / 45.0)).max(0.0)
+    };
+
+    let unique_ratio = {
+        let mut unique = words.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        unique.len() as f64 / words.len() as f64
+    };
     let coverage = (cue_count as f64 / (duration / 3.0).max(1.0)).min(1.0);
 
-    // Transparent heuristic ranking, not a learned semantic model.
-    (hook_hits * 2.1) + (questions * 1.2) + (numbers * 0.25) + (lexical * 2.0) + (coverage * 3.0)
+    // Explainable transcript-only ranking. It is not a trained model and
+    // does not infer virality, factual accuracy, or audience retention.
+    let mut score = distinct_hook_hits * 1.8
+        + contrast_hits * 1.7
+        + causal_hits * 1.25
+        + payoff_hits * 1.4
+        + audience_hits * 0.35
+        + number_hits * 0.6
+        + questions * 2.0
+        + exclamations * 0.6
+        + sentences * 0.3
+        + density_score
+        + coverage * 2.0
+        + unique_ratio * 2.0;
+
+    if has_complete_ending {
+        score += 1.0;
+    }
+    if has_opening_pattern {
+        score += 2.0;
+    }
+    if contains_any(&["subscribe", "follow", "share"]) {
+        score += 0.35;
+    }
+    score -= filler_hits * 0.8;
+    score.max(0.0)
 }
 
 /// Rank transcript windows whose durations fall within the supplied bounds.
@@ -336,6 +403,20 @@ mod tests {
         let cues = parse_srt("1\n00:00:00,000 --> 00:00:02,000\nFirst line\nSecond line\n");
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "First line Second line");
+    }
+
+    #[test]
+    fn ranks_complete_hook_contrast_and_payoff_above_generic_speech() {
+        let strong = "Here is why this works. You may think it is simple, but the surprising result is a better solution because the first step changes everything!";
+        let weak = "Today we are talking about something and then we will continue with a few other things.";
+        assert!(text_score(strong, 6, 30.0) > text_score(weak, 6, 30.0));
+    }
+
+    #[test]
+    fn penalizes_unusually_sparse_speech_and_filler_words() {
+        let sparse = "Um, uh, this is basically the thing.";
+        let clear = "This is the reason the method works because it gives you a clear result.";
+        assert!(text_score(clear, 3, 20.0) > text_score(sparse, 1, 20.0));
     }
 
     #[test]
