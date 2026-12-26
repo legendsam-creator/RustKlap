@@ -137,6 +137,16 @@ fn handle_connection(
             );
             write_json(&mut reader, 200, &body)?;
         }
+        ("GET", "/api/jobs") => {
+            match saved_jobs_json(data_dir) {
+                Ok(body) => write_json(&mut reader, 200, &body)?,
+                Err(error) => write_json(
+                    &mut reader,
+                    500,
+                    &format!("{{\"error\":\"Could not list saved sessions\",\"details\":\"{}\"}}", json_escape(&error.to_string())),
+                )?,
+            }
+        }
         ("POST", "/api/transcript") => {
             if content_length == 0 || content_length > MAX_TRANSCRIPT_BYTES {
                 write_json(&mut reader, 413, "{\"error\":\"Transcript must be between 1 byte and 10 MB\"}")?;
@@ -568,6 +578,116 @@ fn read_manifest(path: &Path) -> HashMap<String, (f64, f64, f64, String)> {
     rows
 }
 
+fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
+    let root = data_dir.join("jobs");
+    let mut directories = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let file_type = match entry.file_type() {
+            Ok(file_type) if file_type.is_dir() => file_type,
+            _ => continue,
+        };
+        let _ = file_type;
+        let job = entry.file_name().to_string_lossy().to_string();
+        if !safe_id(&job) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        directories.push((modified, job, entry.path()));
+    }
+    directories.sort_by(|left, right| right.0.cmp(&left.0));
+    directories.truncate(20);
+
+    let mut jobs_json = Vec::new();
+    for (_, job, path) in directories {
+        let manifest = read_manifest(&path.join("manifest.csv"));
+        let mut clip_files = Vec::new();
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let file_path = entry.path();
+            if file_path.extension().and_then(|ext| ext.to_str()) != Some("mp4") {
+                continue;
+            }
+            let Some(name) = file_path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if clip_index_from_name(name).is_none() || !safe_filename(name) {
+                continue;
+            }
+            clip_files.push(name.to_string());
+        }
+        clip_files.sort();
+        if clip_files.is_empty() {
+            continue;
+        }
+
+        let mut clips = Vec::new();
+        let mut aspect_ratio = "9:16";
+        for name in clip_files {
+            if clips.is_empty() {
+                if let Ok((width, height)) = probe_dimensions(&path.join(&name)) {
+                    aspect_ratio = infer_aspect_ratio(width, height);
+                }
+            }
+            let metadata = manifest
+                .get(&name)
+                .map(|(start, end, score, excerpt)| {
+                    format!(
+                        ",\"start_seconds\":{start:.3},\"end_seconds\":{end:.3},\"score\":{score:.2},\"excerpt\":\"{}\"", 
+                        json_escape(excerpt)
+                    )
+                })
+                .unwrap_or_default();
+            clips.push(format!(
+                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\"{metadata}}}",
+                json_escape(&name),
+                json_escape(&job),
+                json_escape(&name)
+            ));
+        }
+        let manifest_url = if path.join("manifest.csv").is_file() {
+            format!("\"manifest_url\":\"/media/{}/manifest.csv\",", json_escape(&job))
+        } else {
+            String::new()
+        };
+        jobs_json.push(format!(
+            "{{\"job\":\"{}\",\"aspect_ratio\":\"{}\",{manifest_url}\"clips\":[{}]}}",
+            json_escape(&job),
+            aspect_ratio,
+            clips.join(",")
+        ));
+    }
+    Ok(format!("{{\"jobs\":[{}]}}", jobs_json.join(",")))
+}
+
+fn infer_aspect_ratio(width: u32, height: u32) -> &'static str {
+    if height == 0 {
+        return "9:16";
+    }
+    let ratio = width as f64 / height as f64;
+    if (ratio - 1.0).abs() < 0.025 {
+        "1:1"
+    } else if (ratio - 0.8).abs() < 0.025 {
+        "4:5"
+    } else if (ratio - (16.0 / 9.0)).abs() < 0.025 {
+        "16:9"
+    } else {
+        "9:16"
+    }
+}
+
 fn clip_index_from_name(value: &str) -> Option<usize> {
     let digits = value.strip_prefix("clip_")?.strip_suffix(".mp4")?;
     if digits.len() != 2 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -820,6 +940,14 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert!(!safe_filename("../clip.mp4"));
         assert!(!safe_filename("folder\\clip.mp4"));
         assert!(safe_filename("clip_01.mp4"));
+    }
+
+    #[test]
+    fn aspect_ratio_inference_handles_all_layouts() {
+        assert_eq!(infer_aspect_ratio(720, 1280), "9:16");
+        assert_eq!(infer_aspect_ratio(720, 720), "1:1");
+        assert_eq!(infer_aspect_ratio(720, 900), "4:5");
+        assert_eq!(infer_aspect_ratio(1280, 720), "16:9");
     }
 
     #[test]

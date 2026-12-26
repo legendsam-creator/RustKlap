@@ -118,4 +118,9 @@ test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -
 edited_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-edited-clip.mp4")"
 awk -v duration="$edited_duration" 'BEGIN { if (duration < 5.8 || duration > 6.2) exit 1 }'
 
-echo "RustKlap CLI, local browser API and transcript editing smoke tests passed."
+curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
+grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
+grep -q '"aspect_ratio":"9:16"' "$tmp_dir/saved-sessions.json"
+grep -q '"name":"clip_01.mp4"' "$tmp_dir/saved-sessions.json"
+
+echo "RustKlap CLI, local browser API, editing and saved-session smoke tests passed."

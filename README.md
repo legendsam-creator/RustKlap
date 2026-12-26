@@ -17,6 +17,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Manual horizontal crop focus for positioning the subject in vertical output.
 - CSV clip manifest with timestamps, score and transcript excerpt.
 - Browser transcript editor: change SRT text/timing, set clip in/out points, and render additional MP4 revisions from clean intermediates.
+- Local session history: reopen any of the 20 most recent completed jobs after refreshing or restarting the studio.
 - CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route smoke tests.
 
 All media processing is local. The Rust application has no third-party Cargo dependencies and does not send videos to a remote service. The browser server binds to `127.0.0.1` only.
@@ -59,6 +60,8 @@ Optional server settings:
 ```sh
 rustklap serve --port 8787 --data rustklap-data
 ```
+
+The studio indexes the 20 most recent completed sessions from its local jobs directory; reopen one after restarting the browser to continue edits. Sessions and exports remain on this computer.
 
 The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, optional topic prompt (keyword overlap against the transcript), clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean caption-free vertical intermediate for every selected clip, allowing the transcript editor to change cue text/timing and trim in/out points without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 

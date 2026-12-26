@@ -84,6 +84,14 @@
     .clip-editor button{width:100%;margin-top:9px;padding:10px;border:0;border-radius:8px;background:#cba45a;color:#16120a;font-weight:800;cursor:pointer}
     .clip-editor button:disabled{opacity:.5;cursor:wait}
     .clip-editor-status{color:#b7bac2;font-size:10px;line-height:1.45;margin-top:8px;white-space:pre-wrap}
+    .sessions{margin-top:20px}
+    .sessions-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .sessions-head h3{font-size:14px;margin:0}
+    .sessions-head button{padding:8px 11px;border:1px solid #4a3b22;border-radius:8px;background:#17130d;color:#e4c579;font-size:11px;cursor:pointer}
+    .session-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    .session-list button{padding:9px 11px;border:1px solid #333640;border-radius:8px;background:#0e1014;color:#ddd;font-size:11px;cursor:pointer}
+    .session-list button:hover{border-color:#b58c42}
+    .session-empty{color:#838792;font-size:11px;margin:12px 0 0}
     footer{color:#666a72;font-size:11px;text-align:center;margin-top:28px}
     @media(max-width:760px){.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}.shell{padding-top:22px}.panel{padding:17px}header{align-items:flex-start}}
     @media(max-width:430px){.fields{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:7px 9px}}
@@ -184,6 +192,14 @@
         </section>
       </aside>
     </div>
+    <section class="panel sessions">
+      <div class="sessions-head">
+        <h3>Saved local sessions</h3>
+        <button id="refreshSessions" type="button">Refresh list</button>
+      </div>
+      <p class="hint">The 20 most recent completed sessions are stored on this computer. Reopen a session to continue transcript and trim edits.</p>
+      <div class="session-list" id="sessionList"></div>
+    </section>
     <section class="results" id="results">
       <div class="results-head"><h3>Your rendered clips</h3><span class="count" id="clipCountBadge">0 clips</span></div>
       <div class="clips" id="clips"></div>
@@ -493,7 +509,44 @@
       $('results').style.display = currentTotal ? 'block' : 'none';
       return total;
     }
+    async function refreshSavedSessions() {
+      const container = $('sessionList');
+      container.innerHTML = '';
+      try {
+        const response = await fetch('/api/jobs');
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || 'Could not load saved sessions');
+        const sessions = payload.jobs || [];
+        if (!sessions.length) {
+          const empty = document.createElement('p');
+          empty.className = 'session-empty';
+          empty.textContent = 'No completed sessions yet. Your next export will appear here.';
+          container.append(empty);
+          return;
+        }
+        for (const session of sessions) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = session.job + ' · ' + (session.clips || []).length +
+            ' clip(s) · ' + (session.aspect_ratio || '9:16');
+          button.addEventListener('click', () => {
+            $('clips').innerHTML = '';
+            $('clipCountBadge').textContent = '0 clips';
+            renderClips(session, 'Saved session ' + session.job);
+            $('results').scrollIntoView({behavior:'smooth',block:'start'});
+          });
+          container.append(button);
+        }
+      } catch (error) {
+        const empty = document.createElement('p');
+        empty.className = 'session-empty';
+        empty.textContent = error.message;
+        container.append(empty);
+      }
+    }
+    $('refreshSessions').addEventListener('click', refreshSavedSessions);
     refreshHealth();
+    refreshSavedSessions();
   </script>
 </body>
 </html>
