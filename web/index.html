@@ -68,6 +68,10 @@
     .clip video{display:block;width:100%;aspect-ratio:9/16;background:#050505;object-fit:contain}
     .clip-meta{padding:12px}
     .clip-meta strong{font-size:12px}
+    .clip-details{color:#d8b56d;font-size:11px;margin:8px 0 4px}
+    .clip-excerpt{color:#8e929b;font-size:11px;line-height:1.45;margin:4px 0 0}
+    .source-group{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #292b31;padding:5px 2px 9px;margin-top:4px;color:#d7d2c7;font-size:12px}
+    .source-group a{color:#e4c579;text-decoration:none;font-size:11px}
     .clip-actions{display:flex;gap:8px;margin-top:10px}
     .clip-actions a{flex:1;text-align:center;text-decoration:none;font-size:11px;border:1px solid #393c43;border-radius:8px;padding:8px;color:#e4c579}
     footer{color:#666a72;font-size:11px;text-align:center;margin-top:28px}
@@ -287,9 +291,30 @@
         button.disabled = selectedVideos.length === 0;
       }
     });
+    function formatSeconds(seconds) {
+      const value = Math.max(0, Math.floor(Number(seconds) || 0));
+      const minutes = Math.floor(value / 60);
+      const remaining = value % 60;
+      return minutes + ':' + String(remaining).padStart(2, '0');
+    }
     function renderClips(result, sourceName) {
       const clips = result.clips || [];
       let total = 0;
+      if (clips.length) {
+        const group = document.createElement('div');
+        group.className = 'source-group';
+        const label = document.createElement('span');
+        label.textContent = sourceName + ' · ' + clips.length + ' selected clip(s)';
+        group.append(label);
+        if (result.manifest_url) {
+          const manifest = document.createElement('a');
+          manifest.href = result.manifest_url;
+          manifest.download = 'manifest_' + sourceName.replace(/\\.[^.]+$/, '').replace(/[^a-z0-9_-]/gi, '_') + '.csv';
+          manifest.textContent = 'Download ranking manifest';
+          group.append(manifest);
+        }
+        $('clips').append(group);
+      }
       for (const clip of clips) {
         const card = document.createElement('article');
         card.className = 'clip';
@@ -300,7 +325,15 @@
         const meta = document.createElement('div');
         meta.className = 'clip-meta';
         const title = document.createElement('strong');
-        title.textContent = sourceName + ' · ' + clip.name;
+        title.textContent = clip.name;
+        const details = document.createElement('p');
+        details.className = 'clip-details';
+        details.textContent = 'Time ' + formatSeconds(clip.start_seconds) + '–' +
+          formatSeconds(clip.end_seconds) + ' · transcript score ' +
+          (Number.isFinite(Number(clip.score)) ? Number(clip.score).toFixed(1) : 'n/a');
+        const excerpt = document.createElement('p');
+        excerpt.className = 'clip-excerpt';
+        excerpt.textContent = clip.excerpt || 'Transcript excerpt not available.';
         const actions = document.createElement('div');
         actions.className = 'clip-actions';
         const download = document.createElement('a');
@@ -308,11 +341,11 @@
         download.download = clip.name;
         download.textContent = 'Download MP4';
         const caption = document.createElement('a');
-        caption.href = clip.url.replace(/clip_\d+\.mp4$/, clip.name.replace('clip_','captions_').replace('.mp4','.srt'));
+        caption.href = clip.url.replace(/clip_\\d+\\.mp4$/, clip.name.replace('clip_','captions_').replace('.mp4','.srt'));
         caption.textContent = 'Caption file';
         caption.download = caption.href.split('/').pop();
         actions.append(download, caption);
-        meta.append(title, actions);
+        meta.append(title, details, excerpt, actions);
         card.append(video, meta);
         $('clips').append(card);
         total += 1;
