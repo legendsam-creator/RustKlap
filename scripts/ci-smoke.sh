@@ -143,7 +143,7 @@ grep -q "RustKlap Studio" "$tmp_dir/studio.html"
 grep -q 'id="uiLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="transcriptLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="sceneAware"' "$tmp_dir/studio.html"
-grep -q 'sequenceCheckbox.checked = !isRevision' "$tmp_dir/studio.html"
+grep -q 'sequenceCheckbox.checked = !isRevision || isSplit' "$tmp_dir/studio.html"
 grep -q 'const transition = sequenceTransition.value;' "$tmp_dir/studio.html"
 grep -q 'Crossfade · 0.5 seconds' "$tmp_dir/studio.html"
 grep -q 'Tengeneza toleo lililohaririwa' "$tmp_dir/studio.html"
@@ -274,6 +274,10 @@ if [[ "$split_http_code" != "200" ]]; then
 fi
 grep -q 'clip_01_split_001_part_01.mp4' "$tmp_dir/split-result.json"
 grep -q 'clip_01_split_001_part_02.mp4' "$tmp_dir/split-result.json"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_001_part_01.srt"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_001_part_02.srt"
+grep -q 'Why does this important trick work?' "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_001_part_01.srt"
+grep -q 'The surprising result is better than expected.' "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_001_part_02.srt"
 for part in 01 02; do
   curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01_split_001_part_${part}.mp4" -o "$tmp_dir/split-part-${part}.mp4"
   test -s "$tmp_dir/split-part-${part}.mp4"
@@ -281,6 +285,18 @@ for part in 01 02; do
 done
 first_split_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/split-part-01.mp4")"
 awk -v duration="$first_split_duration" 'BEGIN { if (duration < 4.8 || duration > 5.2) exit 1 }'
+
+# A saved split part retains enough duration metadata to be split again.
+recursive_split_code="$(curl -sS -o "$tmp_dir/recursive-split.json" -w '%{http_code}' -X POST "http://127.0.0.1:18787/api/split?job=ci-smoke&clip=clip_01_split_001_part_01.mp4&split_seconds=2.5" || true)"
+if [[ "$recursive_split_code" != "200" ]]; then
+  echo "Recursive split failed with HTTP $recursive_split_code:"
+  cat "$tmp_dir/recursive-split.json"
+  exit 1
+fi
+grep -q 'clip_01_split_002_part_01.mp4' "$tmp_dir/recursive-split.json"
+grep -q 'clip_01_split_002_part_02.mp4' "$tmp_dir/recursive-split.json"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_002_part_01.srt"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_split_002_part_02.srt"
 
 curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
 grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
@@ -293,6 +309,8 @@ grep -q '"name":"sequence_01.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"sequence_02.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q 'clip_01_split_001_part_01.mp4' "$tmp_dir/saved-sessions.json"
 grep -q 'clip_01_split_001_part_02.mp4' "$tmp_dir/saved-sessions.json"
+grep -q '"duration_seconds":5.000' "$tmp_dir/saved-sessions.json"
+grep -q 'clip_01_split_002_part_01.mp4' "$tmp_dir/saved-sessions.json"
 grep -q '"is_split":true' "$tmp_dir/saved-sessions.json"
 grep -q '"aspect_ratio":"9:16"' "$tmp_dir/split-result.json"
 grep -q '"sequences":\[{' "$tmp_dir/saved-sessions.json"

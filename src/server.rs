@@ -1044,8 +1044,43 @@ fn handle_connection(
                 ))?;
                 return Ok(());
             }
+            let source_caption_name = clip_name
+                .replacen("clip_", "captions_", 1)
+                .replace(".mp4", ".srt");
+            let source_caption_text = fs::read_to_string(output_dir.join(&source_caption_name))
+                .unwrap_or_default();
+            let source_cues = rustklap::parse_srt(&source_caption_text);
+            let first_caption_text = rustklap::slice_srt(&source_cues, 0.0, split_seconds);
+            let second_caption_text = rustklap::slice_srt(&source_cues, split_seconds, source_duration);
+            let first_caption_name = part_one
+                .replacen("clip_", "captions_", 1)
+                .replace(".mp4", ".srt");
+            let second_caption_name = part_two
+                .replacen("clip_", "captions_", 1)
+                .replace(".mp4", ".srt");
+            if let Err(error) = fs::write(output_dir.join(&first_caption_name), first_caption_text) {
+                let _ = fs::remove_file(output_dir.join(&part_one));
+                let _ = fs::remove_file(output_dir.join(&part_two));
+                write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not save captions for the first split part\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?;
+                return Ok(());
+            }
+            if let Err(error) = fs::write(output_dir.join(&second_caption_name), second_caption_text) {
+                let _ = fs::remove_file(output_dir.join(&part_one));
+                let _ = fs::remove_file(output_dir.join(&part_two));
+                let _ = fs::remove_file(output_dir.join(&first_caption_name));
+                write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not save captions for the second split part\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?;
+                return Ok(());
+            }
+            let part_one_duration = split_seconds;
+            let part_two_duration = source_duration - split_seconds;
             let response = format!(
-                "{{\"ok\":true,\"split_seconds\":{split_seconds:.3},\"aspect_ratio\":\"{aspect_ratio}\",\"clips\":[{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}},{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}}]}}",
+                "{{\"ok\":true,\"split_seconds\":{split_seconds:.3},\"aspect_ratio\":\"{aspect_ratio}\",\"clips\":[{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"duration_seconds\":{part_one_duration:.3},\"is_revision\":true,\"is_split\":true}},{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"duration_seconds\":{part_two_duration:.3},\"is_revision\":true,\"is_split\":true}}]}}",
                 part_one, json_escape(job), part_one,
                 part_two, json_escape(job), part_two
             );
@@ -1188,6 +1223,7 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
                 .or_else(|| split_clip_from_name(&name).map(|(index, _, _)| index));
             let (width, height) = probe_dimensions(&path.join(&name)).unwrap_or((720, 1280));
             let clip_ratio = infer_aspect_ratio(width, height);
+            let duration_seconds = probe_duration(&path.join(&name)).unwrap_or(0.0);
             if clips.is_empty() {
                 aspect_ratio = clip_ratio;
             }
@@ -1201,11 +1237,12 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
                 })
                 .unwrap_or_default();
             clips.push(format!(
-                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"clip_index\":{},\"is_revision\":{},\"is_split\":{}{metadata}}}",
+                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"duration_seconds\":{:.3},\"clip_index\":{},\"is_revision\":{},\"is_split\":{}{metadata}}}",
                 json_escape(&name),
                 json_escape(&job),
                 json_escape(&name),
                 clip_ratio,
+                duration_seconds,
                 clip_index.unwrap_or(0),
                 is_revision,
                 is_split
