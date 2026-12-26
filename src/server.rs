@@ -755,6 +755,12 @@ fn handle_connection(
             let output_dir = data_dir.join("jobs").join(job);
             let mut expected_dimensions: Option<(u32, u32)> = None;
             let mut expected_audio: Option<bool> = None;
+            let mut clip_durations = Vec::with_capacity(names.len());
+            let transition = params.get("transition").map(String::as_str).unwrap_or("cut");
+            if !matches!(transition, "cut" | "crossfade") {
+                write_json(&mut reader, 400, "{\"error\":\"Transition must be cut or crossfade\"}")?;
+                return Ok(());
+            }
             for name in &names {
                 let clip_path = output_dir.join(name);
                 if !clip_path.is_file() {
@@ -789,6 +795,19 @@ fn handle_connection(
                 }
                 expected_dimensions = Some(dimensions);
                 expected_audio = Some(has_audio);
+                if transition == "crossfade" {
+                    let duration = match probe_duration(&clip_path) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            write_json(&mut reader, 422, &format!(
+                                "{{\"error\":\"Could not inspect a clip duration\",\"details\":\"{}\"}}",
+                                json_escape(&error.to_string())
+                            ))?;
+                            return Ok(());
+                        }
+                    };
+                    clip_durations.push(duration);
+                }
             }
 
             let mut revision = 1usize;
@@ -805,15 +824,54 @@ fn handle_connection(
                     return Ok(());
                 }
             };
-            let concat_list = names.iter().map(|name| format!("file '{name}'\n")).collect::<String>();
-            fs::write(output_dir.join(&list_name), concat_list)?;
-            let render = Command::new("ffmpeg")
-                .current_dir(&output_dir)
-                .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "concat", "-safe", "0", "-i"])
-                .arg(&list_name)
-                .args(["-c", "copy", "-movflags", "+faststart"])
-                .arg(&temporary_name)
-                .output();
+            let render = if transition == "crossfade" {
+                let (filter_graph, video_label, audio_label, _output_duration) =
+                    match build_crossfade_filter(&clip_durations, expected_audio.unwrap_or(false)) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            write_json(&mut reader, 422, &format!(
+                                "{{\"error\":\"Crossfade cannot be applied to this sequence\",\"details\":\"{}\"}}",
+                                json_escape(error)
+                            ))?;
+                            return Ok(());
+                        }
+                    };
+                let mut command = Command::new("ffmpeg");
+                command
+                    .current_dir(&output_dir)
+                    .args(["-hide_banner", "-loglevel", "warning", "-y"]);
+                for name in &names {
+                    command.arg("-i").arg(name);
+                }
+                command.arg("-filter_complex").arg(filter_graph);
+                command.arg("-map").arg(format!("[{video_label}]"));
+                if let Some(audio_label) = audio_label {
+                    command.arg("-map").arg(format!("[{audio_label}]"));
+                } else {
+                    command.arg("-an");
+                }
+                command.args([
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                ]);
+                if expected_audio.unwrap_or(false) {
+                    command.args(["-c:a", "aac", "-b:a", "160k"]);
+                }
+                command
+                    .args(["-movflags", "+faststart"])
+                    .arg(&temporary_name)
+                    .output()
+            } else {
+                let concat_list = names.iter().map(|name| format!("file '{name}'\\n")).collect::<String>();
+                fs::write(output_dir.join(&list_name), concat_list)?;
+                Command::new("ffmpeg")
+                    .current_dir(&output_dir)
+                    .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "concat", "-safe", "0", "-i"])
+                    .arg(&list_name)
+                    .args(["-c", "copy", "-movflags", "+faststart"])
+                    .arg(&temporary_name)
+                    .output()
+            };
             match render {
                 Ok(output) if output.status.success() => {
                     let final_path = output_dir.join(&output_name);
@@ -1112,6 +1170,84 @@ fn sequence_revision_from_name(value: &str) -> Option<usize> {
     }
     let revision = digits.parse::<usize>().ok()?;
     (1..=999).contains(&revision).then_some(revision)
+}
+
+fn probe_duration(path: &Path) -> Result<f64, Box<dyn std::error::Error>> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .output()?;
+    if !output.status.success() {
+        return Err("ffprobe could not read the clip duration".into());
+    }
+    let duration = String::from_utf8(output.stdout)?.trim().parse::<f64>()?;
+    if !duration.is_finite() || duration <= 0.0 {
+        return Err("Clip duration must be a positive finite number".into());
+    }
+    Ok(duration)
+}
+
+fn build_crossfade_filter(
+    durations: &[f64],
+    include_audio: bool,
+) -> Result<(String, String, Option<String>, f64), &'static str> {
+    const CROSSFADE_SECONDS: f64 = 0.5;
+    if !(2..=30).contains(&durations.len()) {
+        return Err("Choose between 2 and 30 clips");
+    }
+    if durations
+        .iter()
+        .any(|duration| !duration.is_finite() || *duration <= CROSSFADE_SECONDS * 2.0)
+    {
+        return Err("Every clip must be longer than one second for a 0.5-second crossfade");
+    }
+
+    let mut filters = Vec::with_capacity(durations.len() * if include_audio { 2 } else { 1 });
+    for index in 0..durations.len() {
+        filters.push(format!(
+            "[{index}:v]fps=30,settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[v{index}]"
+        ));
+        if include_audio {
+            filters.push(format!(
+                "[{index}:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{index}]"
+            ));
+        }
+    }
+
+    let mut active_video = "v0".to_string();
+    let mut active_audio = "a0".to_string();
+    let mut elapsed = durations[0];
+    for index in 1..durations.len() {
+        let offset = elapsed - CROSSFADE_SECONDS;
+        let next_video = format!("vx{index}");
+        filters.push(format!(
+            "[{active_video}][v{index}]xfade=transition=fade:duration={CROSSFADE_SECONDS:.3}:offset={offset:.3}[{next_video}]"
+        ));
+        active_video = next_video;
+
+        if include_audio {
+            let next_audio = format!("ax{index}");
+            filters.push(format!(
+                "[{active_audio}][a{index}]acrossfade=d={CROSSFADE_SECONDS:.3}:c1=tri:c2=tri[{next_audio}]"
+            ));
+            active_audio = next_audio;
+        }
+        elapsed += durations[index] - CROSSFADE_SECONDS;
+    }
+
+    Ok((
+        filters.join(";"),
+        active_video,
+        include_audio.then_some(active_audio),
+        elapsed,
+    ))
 }
 
 fn probe_has_audio(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
@@ -1431,6 +1567,35 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert_eq!(sequence_revision_from_name("sequence_1000.mp4"), None);
         assert_eq!(sequence_revision_from_name("../sequence_01.mp4"), None);
         assert_eq!(sequence_revision_from_name("sequence_x1.mp4"), None);
+    }
+
+    #[test]
+    fn crossfade_filter_chains_video_and_audio_with_correct_offsets() {
+        let (graph, video, audio, duration) =
+            build_crossfade_filter(&[6.0, 6.0, 6.0], true).unwrap();
+        assert_eq!(video, "vx2");
+        assert_eq!(audio.as_deref(), Some("ax2"));
+        assert!((duration - 17.0).abs() < 0.001);
+        assert!(graph.contains("offset=5.500"));
+        assert!(graph.contains("offset=11.000"));
+        assert!(graph.contains("acrossfade=d=0.500"));
+    }
+
+    #[test]
+    fn crossfade_filter_supports_video_without_audio() {
+        let (graph, video, audio, duration) =
+            build_crossfade_filter(&[4.0, 5.0], false).unwrap();
+        assert_eq!(video, "vx1");
+        assert_eq!(audio, None);
+        assert!((duration - 8.5).abs() < 0.001);
+        assert!(!graph.contains("acrossfade"));
+    }
+
+    #[test]
+    fn crossfade_rejects_too_short_or_invalid_clips() {
+        assert!(build_crossfade_filter(&[1.0, 3.0], false).is_err());
+        assert!(build_crossfade_filter(&[3.0, f64::NAN], false).is_err());
+        assert!(build_crossfade_filter(&[3.0], false).is_err());
     }
 
     #[test]

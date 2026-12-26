@@ -21,8 +21,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional local dominant-face tracking: a bundled Haar cascade samples the video and smooths crop movement without requiring a separate model download.
 - CSV clip manifest with timestamps, score and transcript excerpt.
 - Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, and render MP4 revisions from clean intermediates.
-- Clip sequencing: drag clips into the desired order, include or exclude clips, and export a combined MP4 when video dimensions and audio layout match.
-- Clip sequencing: drag clips into order, include/exclude them, and export one local MP4 from compatible clips in a session.
+- Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
 - Local session history: reopen any of the 20 most recent completed jobs after refreshing or restarting the studio.
 - CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route + face-tracking smoke tests.
 
@@ -30,7 +29,7 @@ All media processing is local. The Rust application uses the small pure-Rust `rs
 
 ## Current limitations
 
-This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking uses transparent transcript heuristics, optional keyword focus, and a small local feedback classifier; it is not semantic AI and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Face tracking is experimental, follows the largest persistent face, and does not detect the active speaker. Sequence export requires matching dimensions and audio layout. Automated speaker diarization, scene-aware clip selection, social publishing/scheduling, and post-performance analytics are not included.
+This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking uses transparent transcript heuristics, optional keyword focus, and a small local feedback classifier; it is not semantic AI and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Face tracking is experimental, follows the largest persistent face, and does not detect the active speaker. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Automated speaker diarization, scene-aware clip selection, social publishing/scheduling, and post-performance analytics are not included.
 
 ## Language support
 
@@ -45,7 +44,7 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 
 - Rust stable (for source builds).
 - FFmpeg and FFprobe on PATH.
-- FFmpeg's subtitles/libass filter enabled.
+- FFmpeg's subtitles/libass filter enabled; libx264 is also needed for crossfade sequence exports.
 - Optional: `whisper-cli` from whisper.cpp and a compatible local GGML model. Use a multilingual model for Kiswahili.
 
 Providing an SRT transcript avoids the need for local transcription.
@@ -78,7 +77,7 @@ rustklap serve --port 8787 --data rustklap-data
 
 The studio indexes the 20 most recent completed sessions from its local jobs directory. Reopening a session restores original clips, saved edit revisions and previous sequence exports, including per-clip output aspect ratios, so they can be previewed or downloaded again. Sessions and exports remain on this computer. The session list shows approximate disk usage per job and provides an explicit delete action to remove a selected job's videos, edits and exports. Rate each clip as useful or not useful to personalize later rankings. The feedback file at `rustklap-data/preferences/feedback.tsv` stores only normalized, sorted keywords and one rating per clip. Ranking adaptation activates after at least two positive and two negative examples. Delete that file to reset the local feedback model.
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, English/Kiswahili transcription selection, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, optional scene-aware clip-edge snapping, clip count, minimum/maximum duration, caption theme, optional opening hook/title overlay (first 3.5 seconds), manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, opening hook/title overlay, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. The sequence tool combines compatible clips in their displayed order; it rejects mixed dimensions or audio layouts instead of silently producing a broken file. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, English/Kiswahili transcription selection, optional topic prompt (keyword overlap against the transcript), optional dominant-face tracking, optional scene-aware clip-edge snapping, clip count, minimum/maximum duration, caption theme, optional opening hook/title overlay (first 3.5 seconds), manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean, caption-free source-aspect intermediate for every selected clip. The per-clip editor can change cue text/timing, trim in/out points, opening hook/title overlay, aspect ratio, render profile and horizontal crop focus without reusing an already-captioned MP4. The sequence tool combines compatible clips in their displayed order; it rejects mixed dimensions or audio layouts instead of silently producing a broken file. Choose hard cuts for fast stream-copy export or a 0.5-second crossfade that fades video and audio together and re-encodes the sequence. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
 ## CLI with an existing transcript
 
@@ -141,7 +140,7 @@ CircleCI is the supported CI provider. Configuration lives in `.circleci/config.
 2. Add optional model-backed face detection and subject tracking.
 3. Add scene-boundary-aware clip selection and scene-aware crop transitions.
 4. Improve speaker-aware framing and multi-person layouts after real-footage validation.
-5. Expand project editing with clip splitting, transition controls, more caption templates and title presets.
+5. Expand project editing with clip splitting, timeline-based trimming and ordering, more caption templates and title presets.
 6. Add a truly self-contained Windows runtime package with FFmpeg/libass licensing notices and release signing; native Windows runtime testing is still required.
 7. Add optional social publishing/scheduling with explicit account authorization and privacy controls.
 8. Add post-publication performance analytics and automation integrations.

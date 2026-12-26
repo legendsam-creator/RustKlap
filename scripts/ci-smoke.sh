@@ -131,6 +131,7 @@ grep -q 'id="uiLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="transcriptLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="sceneAware"' "$tmp_dir/studio.html"
 grep -q 'sequenceCheckbox.checked = !isRevision' "$tmp_dir/studio.html"
+grep -q 'sequenceTransition.value' "$tmp_dir/studio.html"
 grep -q 'value="sw">Kiswahili' "$tmp_dir/studio.html"
 grep -q 'rustklap-language' "$tmp_dir/studio.html"
 
@@ -218,6 +219,21 @@ test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -
 sequence_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/sequence.mp4")"
 awk -v duration="$sequence_duration" 'BEGIN { if (duration < 12.0) exit 1 }'
 
+# Crossfade export re-encodes video and audio with a 0.5-second overlap.
+curl -fsS -X POST -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @- \
+  "http://127.0.0.1:18787/api/sequence?job=ci-smoke&transition=crossfade" \
+  <<<"clip_01.mp4
+clip_01_edit_02.mp4" >"$tmp_dir/crossfade-result.json"
+grep -q '"name":"sequence_02.mp4"' "$tmp_dir/crossfade-result.json"
+curl -fsS "http://127.0.0.1:18787/media/ci-smoke/sequence_02.mp4" -o "$tmp_dir/crossfade.mp4"
+test -s "$tmp_dir/crossfade.mp4"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/crossfade.mp4")" = "720x1280"
+crossfade_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/crossfade.mp4")"
+awk -v duration="$crossfade_duration" 'BEGIN { if (duration < 11.2 || duration > 11.8) exit 1 }'
+
+
+
 
 curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
 grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
@@ -227,6 +243,7 @@ grep -q '"name":"clip_01_edit_01.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"clip_01_edit_02.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"is_revision":true' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"sequence_01.mp4"' "$tmp_dir/saved-sessions.json"
+grep -q '"name":"sequence_02.mp4"' "$tmp_dir/saved-sessions.json"
 grep -q '"sequences":\[{' "$tmp_dir/saved-sessions.json"
 grep -q '"bytes":' "$tmp_dir/saved-sessions.json"
 curl -fsS -X POST "http://127.0.0.1:18787/api/jobs/delete?job=ci-smoke" >"$tmp_dir/delete-session.json"
