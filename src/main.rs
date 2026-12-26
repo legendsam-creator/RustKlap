@@ -70,8 +70,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         None => {
             let model = options
                 .whisper_model
-                .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from))
-;
+                .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from));
             let Some(model_path) = model else {
                 return Err("No transcript supplied. Provide --transcript video.srt, or set --whisper-model / RUSTKLAP_WHISPER_MODEL to enable local Whisper transcription.".into());
             };
