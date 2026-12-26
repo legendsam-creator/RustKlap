@@ -1,4 +1,4 @@
-use rustklap::{choose_non_overlapping, find_candidates, parse_srt, slice_srt, Candidate, Cue};
+use rustklap::{choose_non_overlapping, find_candidates, parse_srt, slice_srt, Candidate};
 use std::env;
 use std::error::Error;
 use std::ffi::OsStr;
