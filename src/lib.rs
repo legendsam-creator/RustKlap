@@ -275,19 +275,20 @@ pub fn format_srt_time(seconds: f64) -> String {
 /// Rebase source SRT cues onto a selected clip's zero-based timeline.
 pub fn slice_srt(cues: &[Cue], start: f64, end: f64) -> String {
     let mut output = String::new();
-    let mut index = 1usize;
-
-    for cue in cues.iter().filter(|cue| cue.end > start && cue.start < end) {
+    for (index, cue) in cues
+        .iter()
+        .filter(|cue| cue.end > start && cue.start < end)
+        .enumerate()
+    {
         let local_start = (cue.start.max(start) - start).max(0.0);
         let local_end = (cue.end.min(end) - start).max(local_start + 0.05);
         output.push_str(&format!(
             "{}\n{} --> {}\n{}\n\n",
-            index,
+            index + 1,
             format_srt_time(local_start),
             format_srt_time(local_end),
             cue.text
         ));
-        index += 1;
     }
     output
 }
