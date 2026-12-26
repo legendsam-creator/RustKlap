@@ -455,6 +455,10 @@ fn unique_terms(value: &str) -> Vec<String> {
         "find", "for", "from", "how", "i", "in", "is", "it", "me", "moments",
         "of", "on", "or", "part", "show", "that", "the", "this", "to", "video",
         "was", "were", "what", "when", "where", "which", "who", "with", "you",
+        "na", "wa", "ya", "za", "kwa", "ni", "katika", "hii", "hiyo", "ile", "hizo",
+        "yake", "zao", "wako", "sana", "pia", "au", "si", "tu", "bila", "kama",
+        "kwamba", "ambapo", "hivyo", "ndiyo", "ndio", "hapo", "huku", "huko",
+        "kila", "kuwa", "mimi", "wewe", "sisi", "yeye", "wao",
     ];
     let mut unique = Vec::new();
     let normalized = value.to_lowercase();
