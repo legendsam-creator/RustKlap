@@ -1,0 +1,43 @@
+version: 2.1
+
+jobs:
+  test-and-build:
+    docker:
+      - image: cimg/rust:1.85
+    working_directory: ~/project
+    steps:
+      - checkout
+      - run:
+          name: Update stable Rust toolchain
+          command: rustup update stable
+      - run:
+          name: Install FFmpeg for the media smoke test
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+      - run:
+          name: Check formatting
+          command: cargo fmt --all -- --check
+      - run:
+          name: Run unit tests
+          command: cargo test --all-targets
+      - run:
+          name: Run Clippy
+          command: cargo clippy --all-targets -- -D warnings
+      - run:
+          name: Build optimized binary
+          command: cargo build --release
+      - run:
+          name: Verify CLI
+          command: ./target/release/rustklap --help
+      - run:
+          name: End-to-end media smoke test
+          command: bash scripts/ci-smoke.sh
+      - store_artifacts:
+          path: target/release/rustklap
+          destination: rustklap-linux
+
+workflows:
+  build-test:
+    jobs:
+      - test-and-build
