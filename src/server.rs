@@ -241,7 +241,8 @@ fn handle_connection(
                 .arg("--focus-x")
                 .arg(format!("{focus_x:.1}"))
                 .arg("--quality")
-                .arg(quality);
+                .arg(quality)
+                .arg("--editable");
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
             } else if let Some(model) = params.get("whisper_model").filter(|value| !value.trim().is_empty()) {
@@ -261,6 +262,9 @@ fn handle_connection(
                         let path = entry.path();
                         if path.extension().and_then(|ext| ext.to_str()) == Some("mp4") {
                             if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                                if !name.starts_with("clip_") || name.contains("_edit_") {
+                                    continue;
+                                }
                                 if safe_filename(name) {
                                     let metadata = manifest
                                         .get(name)
@@ -310,6 +314,192 @@ fn handle_connection(
                 }
             }
         }
+        ("POST", "/api/edit") => {
+            if content_length == 0 || content_length > MAX_TRANSCRIPT_BYTES {
+                write_json(&mut reader, 413, "{\"error\":\"Edited SRT must be between 1 byte and 10 MB\"}")?;
+                return Ok(());
+            }
+            let Some(job) = params.get("job").filter(|value| safe_id(value)) else {
+                write_json(&mut reader, 400, "{\"error\":\"A valid job ID is required\"}")?;
+                return Ok(());
+            };
+            let Some(clip_name) = params.get("clip").map(String::as_str) else {
+                write_json(&mut reader, 400, "{\"error\":\"A source clip name is required\"}")?;
+                return Ok(());
+            };
+            let Some(index) = clip_index_from_name(clip_name) else {
+                write_json(&mut reader, 400, "{\"error\":\"Only original clip_01.mp4 style names can be edited\"}")?;
+                return Ok(());
+            };
+            let caption_style = params
+                .get("caption_style")
+                .map(String::as_str)
+                .unwrap_or("classic");
+            if !matches!(caption_style, "classic" | "punchy" | "clean") {
+                write_json(&mut reader, 400, "{\"error\":\"Caption style must be classic, punchy or clean\"}")?;
+                return Ok(());
+            }
+
+            let output_dir = data_dir.join("jobs").join(job);
+            let base_path = output_dir.join(format!("base_{index:02}.mp4"));
+            if !base_path.is_file() {
+                write_json(&mut reader, 404, "{\"error\":\"The editable source clip was not found. Re-run the original job with the current RustKlap studio.\"}")?;
+                return Ok(());
+            }
+
+            let mut body = Vec::with_capacity(content_length as usize);
+            let copied = (&mut reader)
+                .take(content_length)
+                .read_to_end(&mut body)?;
+            if copied as u64 != content_length {
+                write_json(&mut reader, 400, "{\"error\":\"Transcript edit ended unexpectedly\"}")?;
+                return Ok(());
+            }
+            let transcript = match String::from_utf8(body) {
+                Ok(value) => value,
+                Err(_) => {
+                    write_json(&mut reader, 400, "{\"error\":\"Edited transcript must be UTF-8 text\"}")?;
+                    return Ok(());
+                }
+            };
+            let cues = rustklap::parse_srt(&transcript);
+            if cues.is_empty() {
+                write_json(&mut reader, 422, "{\"error\":\"The edited transcript contains no valid SRT cues\"}")?;
+                return Ok(());
+            }
+
+            let source_duration = match super::probe_duration(&base_path) {
+                Ok(duration) => duration,
+                Err(error) => {
+                    write_json(&mut reader, 500, &format!(
+                        "{{\"error\":\"Could not inspect editable clip\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            };
+            if cues.iter().any(|cue| cue.end > source_duration + 0.15) {
+                write_json(&mut reader, 422, "{\"error\":\"SRT cue timestamps extend beyond the selected clip\"}")?;
+                return Ok(());
+            }
+            let trim_start = query_float(&params, "start_seconds", 0.0, 0.0, source_duration);
+            let trim_end = query_float(&params, "end_seconds", source_duration, 0.0, source_duration);
+            if trim_end - trim_start < 1.0 {
+                write_json(&mut reader, 422, "{\"error\":\"The edited clip must be at least one second long\"}")?;
+                return Ok(());
+            }
+            let duration = trim_end - trim_start;
+            let sliced_srt = rustklap::slice_srt(&cues, trim_start, trim_end);
+            let edited_cues = rustklap::parse_srt(&sliced_srt);
+            let (width, height) = match probe_dimensions(&base_path) {
+                Ok(dimensions) => dimensions,
+                Err(error) => {
+                    write_json(&mut reader, 500, &format!(
+                        "{{\"error\":\"Could not inspect editable clip dimensions\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            };
+
+            let mut revision = 1usize;
+            let (clip_output_name, srt_name, ass_name, temp_name) = loop {
+                let clip = format!("clip_{index:02}_edit_{revision:02}.mp4");
+                if !output_dir.join(&clip).exists() {
+                    break (
+                        clip,
+                        format!("captions_{index:02}_edit_{revision:02}.srt"),
+                        format!("captions_{index:02}_edit_{revision:02}.ass"),
+                        format!("clip_{index:02}_edit_{revision:02}.tmp.mp4"),
+                    );
+                }
+                revision += 1;
+                if revision > 999 {
+                    write_json(&mut reader, 409, "{\"error\":\"This clip has reached the maximum edit revision count\"}")?;
+                    return Ok(());
+                }
+            };
+
+            let ass = super::build_ass(&edited_cues, 0.0, duration, caption_style, width, height);
+            fs::write(output_dir.join(&srt_name), &sliced_srt)?;
+            fs::write(output_dir.join(&ass_name), ass)?;
+            let subtitle_filter = format!("subtitles={ass_name}");
+            let temp_path = output_dir.join(&temp_name);
+            let render = Command::new("ffmpeg")
+                .current_dir(&output_dir)
+                .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+                .arg(format!("{trim_start:.3}"))
+                .arg("-i")
+                .arg(&base_path)
+                .arg("-t")
+                .arg(format!("{duration:.3}"))
+                .arg("-vf")
+                .arg(subtitle_filter)
+                .args([
+                    "-r",
+                    "30",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "24",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                ])
+                .arg(&temp_path)
+                .output();
+
+            match render {
+                Ok(output) if output.status.success() => {
+                    let final_path = output_dir.join(&clip_output_name);
+                    if let Err(error) = fs::rename(&temp_path, &final_path) {
+                        let _ = fs::remove_file(&temp_path);
+                        let _ = fs::remove_file(output_dir.join(&srt_name));
+                        let _ = fs::remove_file(output_dir.join(&ass_name));
+                        write_json(&mut reader, 500, &format!(
+                            "{{\"error\":\"Could not finalize edited clip\",\"details\":\"{}\"}}",
+                            json_escape(&error.to_string())
+                        ))?;
+                        return Ok(());
+                    }
+                    let response = format!(
+                        "{{\"ok\":true,\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"srt_url\":\"/media/{}/{}\",\"start_seconds\":{trim_start:.3},\"end_seconds\":{trim_end:.3},\"duration_seconds\":{duration:.3}}}",
+                        clip_output_name,
+                        job,
+                        clip_output_name,
+                        job,
+                        srt_name
+                    );
+                    write_json(&mut reader, 200, &response)?;
+                }
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let _ = fs::remove_file(&temp_path);
+                    let _ = fs::remove_file(output_dir.join(&srt_name));
+                    let _ = fs::remove_file(output_dir.join(&ass_name));
+                    write_json(&mut reader, 422, &format!(
+                        "{{\"error\":\"Could not render edited clip\",\"details\":\"{}\"}}",
+                        json_escape(&stderr.chars().take(1500).collect::<String>())
+                    ))?;
+                }
+                Err(error) => {
+                    let _ = fs::remove_file(&temp_path);
+                    let _ = fs::remove_file(output_dir.join(&srt_name));
+                    let _ = fs::remove_file(output_dir.join(&ass_name));
+                    write_json(&mut reader, 500, &format!(
+                        "{{\"error\":\"Could not start FFmpeg for clip edit\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                }
+            }
+        }
         ("GET", path) if path.starts_with("/media/") => {
             serve_media(&mut reader, data_dir, path)?;
         }
@@ -350,6 +540,42 @@ fn read_manifest(path: &Path) -> HashMap<String, (f64, f64, f64, String)> {
     rows
 }
 
+fn clip_index_from_name(value: &str) -> Option<usize> {
+    let digits = value.strip_prefix("clip_")?.strip_suffix(".mp4")?;
+    if digits.len() != 2 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let index = digits.parse::<usize>().ok()?;
+    (1..=30).contains(&index).then_some(index)
+}
+
+fn probe_dimensions(path: &Path) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=s=x:p=0",
+        ])
+        .arg(path)
+        .output()?;
+    if !output.status.success() {
+        return Err("ffprobe could not read the clip dimensions".into());
+    }
+    let value = String::from_utf8(output.stdout)?;
+    let (width, height) = value.trim().split_once('x').ok_or("Invalid video dimensions")?;
+    let width = width.parse::<u32>()?;
+    let height = height.parse::<u32>()?;
+    if width == 0 || height == 0 {
+        return Err("Invalid zero-sized video dimensions".into());
+    }
+    Ok((width, height))
+}
+
 fn serve_media(
     reader: &mut BufReader<TcpStream>,
     data_dir: &Path,
@@ -368,6 +594,7 @@ fn serve_media(
         "mp4" => "video/mp4",
         "srt" => "text/plain; charset=utf-8",
         "csv" => "text/csv; charset=utf-8",
+        "ass" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     };
     write!(
@@ -510,6 +737,7 @@ fn write_response<W: Write>(writer: &mut W, status: u16, content_type: &str, bod
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         422 => "Unprocessable Content",
@@ -564,6 +792,16 @@ clip_01.mp4,2.000,42.000,18.750,"Why this works"
         assert!(!safe_filename("../clip.mp4"));
         assert!(!safe_filename("folder\\clip.mp4"));
         assert!(safe_filename("clip_01.mp4"));
+    }
+
+    #[test]
+    fn only_original_clip_names_are_editable() {
+        assert_eq!(clip_index_from_name("clip_01.mp4"), Some(1));
+        assert_eq!(clip_index_from_name("clip_30.mp4"), Some(30));
+        assert_eq!(clip_index_from_name("clip_00.mp4"), None);
+        assert_eq!(clip_index_from_name("clip_31.mp4"), None);
+        assert_eq!(clip_index_from_name("../clip_01.mp4"), None);
+        assert_eq!(clip_index_from_name("clip_01_edit_01.mp4"), None);
     }
 
     #[test]

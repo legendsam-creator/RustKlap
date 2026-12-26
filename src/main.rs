@@ -19,6 +19,7 @@ struct Options {
     caption_style: String,
     focus_x: f64,
     quality: String,
+    keep_editable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -115,7 +116,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         quality: &options.quality,
     };
     for (index, candidate) in selected.iter().enumerate() {
-        render_clip(index + 1, candidate, &cues, &input, &output, render_settings)?;
+        render_clip(
+            index + 1,
+            candidate,
+            &cues,
+            &input,
+            &output,
+            render_settings,
+            options.keep_editable,
+        )?;
     }
 
     println!(
@@ -143,11 +152,17 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         caption_style: "classic".to_string(),
         focus_x: 50.0,
         quality: "light".to_string(),
+        keep_editable: false,
     };
 
     let mut index = 1;
     while index < args.len() {
         let flag = &args[index];
+        if flag == "--editable" {
+            options.keep_editable = true;
+            index += 1;
+            continue;
+        }
         let value = args
             .get(index + 1)
             .ok_or_else(|| format!("Missing value after {flag}"))?;
@@ -306,6 +321,7 @@ fn render_clip(
     input: &Path,
     output: &Path,
     settings: RenderSettings<'_>,
+    keep_editable: bool,
 ) -> Result<(), Box<dyn Error>> {
     let (width, height) = if settings.quality == "standard" {
         (1080u32, 1920u32)
@@ -334,41 +350,114 @@ fn render_clip(
     )?;
 
     let clip_name = format!("clip_{index:02}.mp4");
-    let filter = format!(
-        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}",
+    let crop_filter = format!(
+        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{:.2}/100':y='(ih-oh)/2',setsar=1",
         settings.focus_x
     );
+    let subtitle_filter = format!("subtitles={ass_name}");
     let duration = candidate.end - candidate.start;
-    let result = Command::new("ffmpeg")
-        .current_dir(output)
-        .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
-        .arg(format!("{:.3}", candidate.start))
-        .arg("-i")
-        .arg(input)
-        .arg("-t")
-        .arg(format!("{duration:.3}"))
-        .arg("-vf")
-        .arg(filter)
-        .args([
-            "-r",
-            "30",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "24",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&clip_name)
-        .output()?;
+
+    let result = if keep_editable {
+        // Keep a clean vertical intermediate for transcript/cut edits in the
+        // browser studio. The uploaded source itself is still deleted by the server.
+        let base_name = format!("base_{index:02}.mp4");
+        let base_result = Command::new("ffmpeg")
+            .current_dir(output)
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+            .arg(format!("{:.3}", candidate.start))
+            .arg("-i")
+            .arg(input)
+            .arg("-t")
+            .arg(format!("{duration:.3}"))
+            .arg("-vf")
+            .arg(&crop_filter)
+            .args([
+                "-r",
+                "30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&base_name)
+            .output()?;
+        if !base_result.status.success() {
+            return Err(format!(
+                "FFmpeg failed while creating the editable intermediate {base_name}: {}",
+                String::from_utf8_lossy(&base_result.stderr)
+            )
+            .into());
+        }
+
+        Command::new("ffmpeg")
+            .current_dir(output)
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
+            .arg(&base_name)
+            .arg("-vf")
+            .arg(&subtitle_filter)
+            .args([
+                "-r",
+                "30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&clip_name)
+            .output()?
+    } else {
+        let filter = format!("{crop_filter},{subtitle_filter}");
+        Command::new("ffmpeg")
+            .current_dir(output)
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+            .arg(format!("{:.3}", candidate.start))
+            .arg("-i")
+            .arg(input)
+            .arg("-t")
+            .arg(format!("{duration:.3}"))
+            .arg("-vf")
+            .arg(filter)
+            .args([
+                "-r",
+                "30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&clip_name)
+            .output()?
+    };
 
     if !result.status.success() {
         return Err(format!(
@@ -509,6 +598,7 @@ OPTIONS:
   --caption-style <name>      classic, punchy or clean word-highlighting captions
   --focus-x <0-100>           Manual horizontal crop focus (default: 50)
   --quality <name>            light (720p, default) or standard (1080p)
+  --editable                  Keep clean vertical intermediates for later edits
 
 EXAMPLE:
   rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
@@ -521,6 +611,7 @@ NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   --focus-x sets a manual crop position; automatic face tracking is not included.
   --quality light reduces pixel count for lower-resource computers.
+  --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 
 LOCAL STUDIO:

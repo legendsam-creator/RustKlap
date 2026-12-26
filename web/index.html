@@ -74,6 +74,16 @@
     .source-group a{color:#e4c579;text-decoration:none;font-size:11px}
     .clip-actions{display:flex;gap:8px;margin-top:10px}
     .clip-actions a{flex:1;text-align:center;text-decoration:none;font-size:11px;border:1px solid #393c43;border-radius:8px;padding:8px;color:#e4c579}
+    .clip-editor{margin-top:12px;border-top:1px solid #292c32;padding-top:10px}
+    .clip-editor summary{cursor:pointer;color:#e4c579;font-size:11px;font-weight:700}
+    .clip-editor p{color:#858a94;font-size:10px;line-height:1.5;margin:8px 0}
+    .clip-editor-fields{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:9px 0}
+    .clip-editor label{font-size:10px}
+    .clip-editor input,.clip-editor select{width:100%;box-sizing:border-box;margin-top:5px;padding:8px;background:#0b0d11;border:1px solid #30333a;border-radius:7px;color:#f4f1e9}
+    .clip-editor textarea{width:100%;box-sizing:border-box;min-height:150px;resize:vertical;margin-top:7px;padding:10px;background:#0b0d11;border:1px solid #30333a;border-radius:8px;color:#e7e4dc;font:10px/1.55 ui-monospace,monospace}
+    .clip-editor button{width:100%;margin-top:9px;padding:10px;border:0;border-radius:8px;background:#cba45a;color:#16120a;font-weight:800;cursor:pointer}
+    .clip-editor button:disabled{opacity:.5;cursor:wait}
+    .clip-editor-status{color:#b7bac2;font-size:10px;line-height:1.45;margin-top:8px;white-space:pre-wrap}
     footer{color:#666a72;font-size:11px;text-align:center;margin-top:28px}
     @media(max-width:760px){.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}.shell{padding-top:22px}.panel{padding:17px}header{align-items:flex-start}}
     @media(max-width:430px){.fields{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:7px 9px}}
@@ -345,7 +355,118 @@
         caption.textContent = 'Caption file';
         caption.download = caption.href.split('/').pop();
         actions.append(download, caption);
-        meta.append(title, details, excerpt, actions);
+        const editor = document.createElement('details');
+        editor.className = 'clip-editor';
+        const editorSummary = document.createElement('summary');
+        editorSummary.textContent = 'Edit transcript, captions and cut';
+        const editorHelp = document.createElement('p');
+        editorHelp.textContent = 'Edit the SRT cues below, then set in/out points in seconds relative to this selected clip. Each render starts from the clean intermediate, so captions are not burned twice.';
+        const editorFields = document.createElement('div');
+        editorFields.className = 'clip-editor-fields';
+        const clipDuration = Math.max(1, Number(clip.end_seconds) - Number(clip.start_seconds));
+        const inLabel = document.createElement('label');
+        inLabel.textContent = 'In point (seconds)';
+        const inInput = document.createElement('input');
+        inInput.type = 'number';
+        inInput.min = '0';
+        inInput.max = String(clipDuration);
+        inInput.step = '0.1';
+        inInput.value = '0';
+        inLabel.append(inInput);
+        const outLabel = document.createElement('label');
+        outLabel.textContent = 'Out point (seconds)';
+        const outInput = document.createElement('input');
+        outInput.type = 'number';
+        outInput.min = '0';
+        outInput.max = String(clipDuration);
+        outInput.step = '0.1';
+        outInput.value = clipDuration.toFixed(3);
+        outLabel.append(outInput);
+        editorFields.append(inLabel, outLabel);
+        const styleLabel = document.createElement('label');
+        styleLabel.textContent = 'Caption theme';
+        const styleSelect = document.createElement('select');
+        [['classic','Classic'],['punchy','Punchy'],['clean','Clean']].forEach(([value,label]) => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label;
+          styleSelect.append(option);
+        });
+        styleSelect.value = $('captionStyle').value;
+        styleLabel.append(styleSelect);
+        const srtLabel = document.createElement('label');
+        srtLabel.textContent = 'Transcript (.srt)';
+        const srtArea = document.createElement('textarea');
+        srtArea.spellcheck = false;
+        srtArea.rows = 8;
+        srtArea.placeholder = 'Loading the clip transcript…';
+        srtLabel.append(srtArea);
+        const saveEdit = document.createElement('button');
+        saveEdit.type = 'button';
+        saveEdit.textContent = 'Render edited version';
+        const editStatus = document.createElement('div');
+        editStatus.className = 'clip-editor-status';
+        let srtLoaded = false;
+        const captionName = clip.name.replace(/^clip_/, 'captions_').replace(/\.mp4$/, '.srt');
+        const captionUrl = clip.url.replace(/clip_\d+\.mp4$/, captionName);
+        editor.addEventListener('toggle', async () => {
+          if (!editor.open || srtLoaded) return;
+          editStatus.textContent = 'Loading the original transcript…';
+          try {
+            const response = await fetch(captionUrl);
+            if (!response.ok) throw new Error('Could not load this clip transcript.');
+            srtArea.value = await response.text();
+            srtLoaded = true;
+            editStatus.textContent = 'Edit cue text or timestamps, then render a new version.';
+          } catch (error) {
+            editStatus.textContent = error.message;
+          }
+        });
+        saveEdit.addEventListener('click', async () => {
+          if (!srtLoaded) {
+            editStatus.textContent = 'Open this editor once to load the original transcript first.';
+            return;
+          }
+          const inPoint = Number(inInput.value);
+          const outPoint = Number(outInput.value);
+          if (!Number.isFinite(inPoint) || !Number.isFinite(outPoint) || inPoint < 0 ||
+              outPoint > clipDuration || outPoint - inPoint < 1) {
+            editStatus.textContent = 'Choose an in/out range of at least one second inside this clip.';
+            return;
+          }
+          saveEdit.disabled = true;
+          editStatus.textContent = 'Rendering an edited version locally…';
+          try {
+            const params = new URLSearchParams({
+              job: result.job,
+              clip: clip.name,
+              start_seconds: String(inPoint),
+              end_seconds: String(outPoint),
+              caption_style: styleSelect.value
+            });
+            const response = await fetch('/api/edit?' + params.toString(), {
+              method: 'POST',
+              headers: {'Content-Type':'text/plain; charset=utf-8'},
+              body: srtArea.value
+            });
+            const payload = await response.json().catch(() => ({error:'Invalid response from local editor'}));
+            if (!response.ok) throw new Error(payload.details || payload.error || 'Clip edit failed');
+            video.src = payload.url + '?v=' + Date.now();
+            video.load();
+            download.href = payload.url;
+            download.download = payload.name;
+            caption.href = payload.srt_url;
+            caption.download = payload.srt_url.split('/').pop();
+            editStatus.textContent = 'Created ' + payload.name + ' · ' +
+              Number(payload.duration_seconds).toFixed(1) + ' seconds. The original clip remains unchanged.';
+          } catch (error) {
+            editStatus.textContent = error.message;
+          } finally {
+            saveEdit.disabled = false;
+          }
+        });
+        editor.append(editorSummary, editorHelp, editorFields, styleLabel, srtLabel, saveEdit, editStatus);
+        meta.append(title, details, excerpt, actions, editor);
         card.append(video, meta);
         $('clips').append(card);
         total += 1;

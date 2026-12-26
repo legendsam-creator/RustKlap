@@ -14,14 +14,15 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
-- CSV clip manifest.
-- CircleCI build, tests, lint, and real FFmpeg + local HTTP API smoke tests.
+- CSV clip manifest with timestamps, score and transcript excerpt.
+- Browser transcript editor: change SRT text/timing, set clip in/out points, and render additional MP4 revisions from clean intermediates.
+- CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route smoke tests.
 
 All media processing is local. The Rust application has no third-party Cargo dependencies and does not send videos to a remote service. The browser server binds to `127.0.0.1` only.
 
 ## Current limitations
 
-This is an early MVP, not a feature-complete Klap replacement. Highlight ranking is a transparent transcript heuristic, not a trained semantic model. Manual crop focus is available, but automatic face tracking is not yet implemented. Speaker diarization, scene-aware narrative assembly, and social publishing are also not included.
+This is an early MVP, not a feature-complete Klap replacement. Highlight ranking is a transparent transcript heuristic, not a trained semantic model. Manual crop focus is available, but automatic face tracking is not yet implemented. Speaker diarization, scene-aware narrative assembly, multi-layout reframing and social publishing are also not included.
 
 ## Requirements
 
@@ -58,7 +59,7 @@ Optional server settings:
 rustklap serve --port 8787 --data rustklap-data
 ```
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, and a 720p/1080p render profile. Lightweight 720p is the default.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean caption-free vertical intermediate for every selected clip, allowing the transcript editor to change cue text/timing and trim in/out points without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
 ## CLI with an existing transcript
 
@@ -111,6 +112,9 @@ CircleCI is the supported CI provider. Configuration lives in `.circleci/config.
 3. Improve scene-boundary-aware clip selection and speaker-aware framing.
 4. Add project-level editing, clip reorder/trim controls and more caption templates.
 5. Add native Windows runtime packaging with bundled FFmpeg and release-signing.
+6. Add multi-aspect-ratio exports and layout presets.
+7. Add local face/speaker tracking after detector quality and resource use are validated.
+8. Add optional publishing integrations with explicit user authorization.
 
 ## License
 

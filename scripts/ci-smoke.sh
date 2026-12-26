@@ -91,5 +91,21 @@ curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01.mp4" \
 test -s "$tmp_dir/server-clip.mp4"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-clip.mp4")" = "720x1280"
 ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-clip.mp4" >/dev/null
+test -s "$tmp_dir/server-data/jobs/ci-smoke/base_01.mp4"
 
-echo "RustKlap CLI and local browser API smoke tests passed."
+curl -fsS -X POST -H "Content-Type: text/plain" \
+  --data-binary @"$tmp_dir/server-data/jobs/ci-smoke/captions_01.srt" \
+  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=1&end_seconds=7&caption_style=clean" \
+  >"$tmp_dir/edit-result.json"
+grep -q "clip_01_edit_01.mp4" "$tmp_dir/edit-result.json"
+grep -q '"duration_seconds":6.000' "$tmp_dir/edit-result.json"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.srt"
+test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.ass"
+curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01_edit_01.mp4" \
+  -o "$tmp_dir/server-edited-clip.mp4"
+test -s "$tmp_dir/server-edited-clip.mp4"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-edited-clip.mp4")" = "720x1280"
+edited_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-edited-clip.mp4")"
+awk -v duration="$edited_duration" 'BEGIN { if (duration < 5.8 || duration > 6.2) exit 1 }'
+
+echo "RustKlap CLI, local browser API and transcript editing smoke tests passed."
