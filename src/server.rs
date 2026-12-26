@@ -404,9 +404,10 @@ fn handle_connection(
                     }
                     clips.sort();
                     let body = format!(
-                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"prompt_applied\":{},\"face_tracking_requested\":{},\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"language\":\"{}\",\"prompt_applied\":{},\"face_tracking_requested\":{},\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
                         job,
                         aspect_ratio,
+                        language,
                         !prompt.is_empty(),
                         face_tracking,
                         job,

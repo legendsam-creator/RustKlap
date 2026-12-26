@@ -91,6 +91,10 @@ fi
 
 curl -fsS "http://127.0.0.1:18787/" >"$tmp_dir/studio.html"
 grep -q "RustKlap Studio" "$tmp_dir/studio.html"
+grep -q 'id="uiLanguage"' "$tmp_dir/studio.html"
+grep -q 'id="transcriptLanguage"' "$tmp_dir/studio.html"
+grep -q 'value="sw">Kiswahili' "$tmp_dir/studio.html"
+grep -q 'rustklap-language' "$tmp_dir/studio.html"
 
 curl -fsS -X POST -H "Content-Type: text/plain" \
   --data-binary @"$tmp_dir/source.srt" \
@@ -98,7 +102,7 @@ curl -fsS -X POST -H "Content-Type: text/plain" \
 
 curl -fsS -X POST -H "Content-Type: application/octet-stream" \
   --data-binary @"$tmp_dir/source.mp4" \
-  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true" \
+  "http://127.0.0.1:18787/api/process?job=ci-smoke&filename=source.mp4&count=1&min_seconds=10&max_seconds=12&caption_style=punchy&focus_x=58&quality=light&prompt=surprising%20result&face_tracking=true&language=sw" \
   >"$tmp_dir/server-result.json"
 
 grep -q "clip_01.mp4" "$tmp_dir/server-result.json"
@@ -106,6 +110,7 @@ grep -q '"start_seconds":' "$tmp_dir/server-result.json"
 grep -q '"manifest_url":' "$tmp_dir/server-result.json"
 grep -q '"prompt_applied":true' "$tmp_dir/server-result.json"
 grep -q '"face_tracking_requested":true' "$tmp_dir/server-result.json"
+grep -q '"language":"sw"' "$tmp_dir/server-result.json"
 curl -fsS -X POST "http://127.0.0.1:18787/api/feedback?job=ci-smoke&clip=clip_01.mp4&rating=good" >"$tmp_dir/feedback-good.json"
 grep -q '"rating":"good"' "$tmp_dir/feedback-good.json"
 test -s "$tmp_dir/server-data/preferences/feedback.tsv"
