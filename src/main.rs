@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod server;
+
 struct Options {
     input: PathBuf,
     output: PathBuf,
@@ -25,6 +27,9 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("serve") {
+        return server::serve(&args[1..]);
+    }
     if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
         return Ok(());
@@ -66,7 +71,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let model = options
                 .whisper_model
                 .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from))
-                .or_else(|| env::var_os("CLIPFORGE_WHISPER_MODEL").map(PathBuf::from));
+;
             let Some(model_path) = model else {
                 return Err("No transcript supplied. Provide --transcript video.srt, or set --whisper-model / RUSTKLAP_WHISPER_MODEL to enable local Whisper transcription.".into());
             };
@@ -361,6 +366,7 @@ fn print_help() {
 USAGE:
   rustklap <input-video> [options]
   rustklap check
+  rustklap serve [--port 8787] [--data rustklap-data]
 
 OPTIONS:
   --out <folder>              Output folder (default: rustklap-output)
@@ -380,6 +386,10 @@ REQUIREMENTS:
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   Review timing, framing, captions and rights before publishing.
+
+LOCAL STUDIO:
+  rustklap serve
+  Open http://127.0.0.1:8787 in your browser.
 "#
     );
 }
