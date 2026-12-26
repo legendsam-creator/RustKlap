@@ -783,9 +783,24 @@
         const splitInput = document.createElement('input');
         splitInput.type = 'number';
         splitInput.min = '1';
-        splitInput.max = String(Math.max(1, clipDuration - 1));
+        const metadataClipDuration = Number(clip.end_seconds) - Number(clip.start_seconds);
+        const initialSplitDuration = Number.isFinite(metadataClipDuration) && metadataClipDuration > 0
+          ? metadataClipDuration : null;
+        splitInput.max = initialSplitDuration && initialSplitDuration > 2
+          ? String(initialSplitDuration - 1) : '';
         splitInput.step = '0.1';
-        splitInput.value = Math.max(1, clipDuration / 2).toFixed(1);
+        splitInput.value = initialSplitDuration && initialSplitDuration > 2
+          ? (initialSplitDuration / 2).toFixed(1) : '';
+        const updateSplitBounds = () => {
+          const duration = Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration : initialSplitDuration;
+          if (!duration || duration <= 2) return;
+          splitInput.max = String(duration - 1);
+          if (!splitInput.dataset.userSet) splitInput.value = (duration / 2).toFixed(1);
+        };
+        video.addEventListener('loadedmetadata', updateSplitBounds);
+        if (video.readyState >= 1) updateSplitBounds();
+        splitInput.addEventListener('input', () => { splitInput.dataset.userSet = 'true'; });
         splitLabel.append(splitInput);
         const splitButton = document.createElement('button');
         splitButton.type = 'button';
@@ -793,25 +808,29 @@
         const splitStatus = document.createElement('div');
         splitStatus.className = 'clip-editor-status';
         splitButton.addEventListener('click', async () => {
+          const currentClipDuration = Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration : initialSplitDuration;
           const splitAt = Number(splitInput.value);
-          if (!Number.isFinite(splitAt) || splitAt < 1 || splitAt > clipDuration - 1) {
+          if (!currentClipDuration || currentClipDuration <= 2 ||
+              !Number.isFinite(splitAt) || splitAt < 1 || splitAt > currentClipDuration - 1) {
             splitStatus.textContent = 'Choose a split point that leaves at least one second in both parts.';
             return;
           }
           splitButton.disabled = true;
           splitStatus.textContent = 'Splitting clip locally…';
           try {
-            const params = new URLSearchParams({job:result.job, clip:clip.name, split_seconds:String(splitAt)});
+            const splitSourceName = card.dataset.clipName || clip.name;
+            const params = new URLSearchParams({job:result.job, clip:splitSourceName, split_seconds:String(splitAt)});
             const response = await fetch('/api/split?' + params.toString(), {method:'POST'});
             const payload = await response.json().catch(() => ({error:'Invalid response from clip splitter'}));
             if (!response.ok) throw new Error(payload.details || payload.error || 'Split clip failed');
             if (!Array.isArray(payload.clips) || payload.clips.length !== 2) throw new Error('The splitter did not return two parts.');
             renderClips({
               job:result.job,
-              aspect_ratio:clip.aspect_ratio || result.aspect_ratio,
+              aspect_ratio:payload.aspect_ratio || clip.aspect_ratio || result.aspect_ratio,
               clips:payload.clips.map(part => ({
                 ...part,
-                aspect_ratio:clip.aspect_ratio || result.aspect_ratio,
+                aspect_ratio:payload.aspect_ratio || clip.aspect_ratio || result.aspect_ratio,
                 is_revision:true,
                 is_split:true
               }))
@@ -904,13 +923,13 @@
             saveEdit.disabled = false;
           }
         });
-        editor.append(editorSummary, editorHelp, editorFields, styleLabel, splitControls, srtLabel, saveEdit, editStatus);
+        editor.append(editorSummary, editorHelp, editorFields, styleLabel, srtLabel, saveEdit, editStatus);
         if (isRevision) {
           ratingRow.hidden = true;
           ratingStatus.hidden = true;
           editor.hidden = true;
         }
-        meta.append(title, details, excerpt, actions, sequenceLabel, ratingRow, ratingStatus, editor);
+        meta.append(title, details, excerpt, actions, sequenceLabel, ratingRow, ratingStatus, editor, splitControls);
         card.append(video, meta);
         $('clips').append(card);
         const groupHeader = Array.from(document.querySelectorAll('.source-group')).find(item => item.querySelector('.sequence-export') && !item.dataset.job);

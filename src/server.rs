@@ -970,6 +970,17 @@ fn handle_connection(
                 }
             };
 
+            let (source_width, source_height) = match probe_dimensions(&source_path) {
+                Ok(value) => value,
+                Err(error) => {
+                    write_json(&mut reader, 422, &format!(
+                        "{{\"error\":\"Could not inspect the selected clip dimensions\",\"details\":\"{}\"}}",
+                        json_escape(&error.to_string())
+                    ))?;
+                    return Ok(());
+                }
+            };
+            let aspect_ratio = infer_aspect_ratio(source_width, source_height);
             let mut revision = 1usize;
             let (part_one, part_two, temp_one, temp_two) = loop {
                 let first = format!("clip_{index:02}_split_{revision:03}_part_01.mp4");
@@ -1034,7 +1045,7 @@ fn handle_connection(
                 return Ok(());
             }
             let response = format!(
-                "{{\"ok\":true,\"split_seconds\":{split_seconds:.3},\"clips\":[{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}},{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}}]}}",
+                "{{\"ok\":true,\"split_seconds\":{split_seconds:.3},\"aspect_ratio\":\"{aspect_ratio}\",\"clips\":[{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}},{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"is_revision\":true,\"is_split\":true}}]}}",
                 part_one, json_escape(job), part_one,
                 part_two, json_escape(job), part_two
             );
