@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>RustKlap Studio</title>
+  <style>
+    :root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#f2f1ed;background:#090a0d;font-synthesis:none}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% -10%,#34260e 0,transparent 37%),#090a0d}
+    button,input,select{font:inherit}
+    .shell{width:min(1120px,calc(100% - 32px));margin:auto;padding:34px 0 64px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:34px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .mark{width:42px;height:42px;display:grid;place-items:center;border:1px solid #8c6b2e;border-radius:13px;color:#f4c768;background:linear-gradient(145deg,#221a0c,#101114);font-weight:900;font-size:17px;box-shadow:0 0 28px #d49a301c}
+    .brand h1{font-size:17px;letter-spacing:.11em;margin:0;font-weight:750}
+    .brand p{font-size:11px;color:#8a8b90;letter-spacing:.12em;margin:3px 0 0;text-transform:uppercase}
+    .status{display:flex;align-items:center;gap:8px;border:1px solid #25272d;background:#111318;padding:9px 12px;border-radius:999px;font-size:12px;color:#a9abb1}
+    .dot{width:7px;height:7px;background:#d6a94e;border-radius:50%;box-shadow:0 0 9px #d6a94e}
+    .hero{margin:0 0 26px}
+    .eyebrow{color:#d8b56d;font-size:11px;text-transform:uppercase;letter-spacing:.2em;font-weight:700}
+    h2{font-size:clamp(28px,5vw,46px);line-height:1.08;letter-spacing:-.04em;margin:11px 0 12px}
+    .hero p{color:#989ba3;max-width:640px;line-height:1.7;margin:0;font-size:14px}
+    .grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:18px;align-items:start}
+    .panel{border:1px solid #292b31;background:linear-gradient(160deg,#15171c,#101115 68%);border-radius:18px;padding:22px;box-shadow:0 18px 55px #0005}
+    .panel h3{font-size:15px;margin:0 0 6px}
+    .sub{color:#888b93;font-size:12px;line-height:1.5;margin:0 0 19px}
+    .drop{position:relative;border:1px dashed #5b4a2c;background:#17140f;border-radius:14px;padding:23px 18px;text-align:center;transition:.15s}
+    .drop.drag{border-color:#e6b95d;background:#211a0d}
+    .upload-icon{width:38px;height:38px;margin:0 auto 10px;border:1px solid #584624;border-radius:12px;display:grid;place-items:center;color:#e4b75a;font-size:18px}
+    .drop strong{display:block;font-size:14px}
+    .drop span{display:block;color:#8e8d88;font-size:12px;margin-top:5px}
+    .drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+    .fileline{display:flex;justify-content:space-between;gap:10px;margin:10px 1px 0;color:#b7b8bd;font-size:12px}
+    .fileline em{font-style:normal;color:#e4b75a;overflow-wrap:anywhere}
+    .fields{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}
+    label{display:block;color:#9b9da4;font-size:11px;letter-spacing:.05em}
+    input[type=number],input[type=text]{width:100%;margin-top:7px;padding:11px 12px;background:#0b0d11;border:1px solid #30333a;border-radius:9px;color:#f4f1e9;outline:none}
+    input:focus,select:focus{border-color:#b58c42}
+    .optional{margin-top:18px}
+    .optional input[type=file]{display:block;width:100%;margin-top:8px;font-size:12px;color:#aeb0b7}
+    .optional input[type=text]{font-size:12px}
+    .hint{font-size:11px;color:#777b83;line-height:1.55;margin:7px 0 0}
+    .primary{width:100%;border:0;border-radius:10px;padding:14px 16px;margin-top:21px;background:linear-gradient(135deg,#e8c475,#b88a3c);color:#17120a;font-weight:800;letter-spacing:.02em;cursor:pointer}
+    .primary:disabled{opacity:.45;cursor:not-allowed}
+    .side{display:grid;gap:14px}
+    .statline{display:flex;justify-content:space-between;align-items:center;padding:13px 0;border-bottom:1px solid #282a30;font-size:12px;color:#93969e}
+    .statline:last-child{border:0;padding-bottom:0}
+    .statline b{color:#e7e4dc;font-weight:600}
+    .local-note{border:1px solid #4b3b20;background:#17130c;border-radius:13px;padding:14px;color:#d3c7ac;font-size:12px;line-height:1.6}
+    .local-note strong{color:#edc36e}
+    .progress-wrap{margin-top:18px;display:none}
+    .progress-label{display:flex;justify-content:space-between;font-size:11px;color:#aaa;margin-bottom:7px}
+    .bar{height:7px;background:#25272d;border-radius:20px;overflow:hidden}
+    .bar i{display:block;height:100%;width:0;background:#dbb25c;transition:width .12s}
+    .message{display:none;margin-top:14px;padding:12px 13px;border-radius:10px;background:#111318;border:1px solid #353840;color:#b7bac2;white-space:pre-wrap;font-size:12px;line-height:1.55}
+    .message.error{border-color:#704343;color:#e2a6a6}
+    .results{margin-top:22px;display:none}
+    .results-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+    .results-head h3{margin:0;font-size:16px}
+    .count{font-size:11px;color:#d7b66e;border:1px solid #574628;border-radius:999px;padding:5px 9px}
+    .clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+    .clip{overflow:hidden;border:1px solid #2d3036;border-radius:14px;background:#111318}
+    .clip video{display:block;width:100%;aspect-ratio:9/16;background:#050505;object-fit:contain}
+    .clip-meta{padding:12px}
+    .clip-meta strong{font-size:12px}
+    .clip-actions{display:flex;gap:8px;margin-top:10px}
+    .clip-actions a{flex:1;text-align:center;text-decoration:none;font-size:11px;border:1px solid #393c43;border-radius:8px;padding:8px;color:#e4c579}
+    footer{color:#666a72;font-size:11px;text-align:center;margin-top:28px}
+    @media(max-width:760px){.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}.shell{padding-top:22px}.panel{padding:17px}header{align-items:flex-start}}
+    @media(max-width:430px){.fields{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:7px 9px}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand"><div class="mark">RK</div><div><h1>RUSTKLAP</h1><p>Local video studio</p></div></div>
+      <div class="status"><i class="dot"></i><span id="serverStatus">Checking local engine…</span></div>
+    </header>
+    <section class="hero">
+      <div class="eyebrow">Private · Local-first · Rust-powered</div>
+      <h2>Turn long videos into<br><span style="color:#e6bd68">short-form stories.</span></h2>
+      <p>Choose a video, add an optional transcript or a local Whisper model, and render vertical clips on this computer. Your source video is processed locally and removed from the temporary upload folder after the job.</p>
+    </section>
+    <div class="grid">
+      <section class="panel">
+        <h3>New editing session</h3>
+        <p class="sub">Upload a source video and configure the clips you want to create.</p>
+        <div class="drop" id="dropZone">
+          <div class="upload-icon">↑</div>
+          <strong>Drop a video here or browse</strong>
+          <span>MP4, MOV, MKV, WEBM, AVI or M4V · up to 20 GB</span>
+          <input id="videoFile" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,video/x-msvideo,.m4v">
+        </div>
+        <div class="fileline"><em id="videoName">No video selected</em><span id="videoSize"></span></div>
+        <div class="fields">
+          <label>Number of clips<input id="clipCount" type="number" min="1" max="30" value="5"></label>
+          <label>Minimum length (s)<input id="minSeconds" type="number" min="5" max="180" value="25"></label>
+          <label>Maximum length (s)<input id="maxSeconds" type="number" min="5" max="180" value="55"></label>
+        </div>
+        <div class="optional">
+          <label for="transcriptFile">Optional transcript (.srt)</label>
+          <input id="transcriptFile" type="file" accept=".srt,application/x-subrip,text/plain">
+          <p class="hint">Providing a transcript avoids a transcription model download. Without one, enter the path to a local whisper.cpp model below.</p>
+        </div>
+        <div class="optional">
+          <label for="whisperModel">Local Whisper model path (optional)</label>
+          <input id="whisperModel" type="text" placeholder="models/ggml-base.en.bin">
+          <p class="hint">Requires whisper-cli from whisper.cpp already installed. Nothing is downloaded automatically.</p>
+        </div>
+        <button class="primary" id="processButton" disabled>Generate clips ↗</button>
+        <div class="progress-wrap" id="progressWrap">
+          <div class="progress-label"><span id="progressText">Preparing upload…</span><b id="progressPercent">0%</b></div>
+          <div class="bar"><i id="progressBar"></i></div>
+        </div>
+        <div class="message" id="message"></div>
+      </section>
+      <aside class="side">
+        <section class="panel">
+          <h3>Processing environment</h3>
+          <p class="sub">Tools detected on this computer.</p>
+          <div class="statline"><span>Video encoder</span><b id="ffmpegState">Checking…</b></div>
+          <div class="statline"><span>Media inspector</span><b id="ffprobeState">Checking…</b></div>
+          <div class="statline"><span>Local transcription</span><b id="whisperState">Optional</b></div>
+          <div class="statline"><span>Processing location</span><b>127.0.0.1</b></div>
+        </section>
+        <div class="local-note"><strong>Local processing.</strong><br>RustKlap binds only to this computer's loopback interface. Video files are streamed to disk, not loaded into memory as a single buffer, and are deleted from the temporary input folder after rendering.</div>
+        <section class="panel">
+          <h3>Current capabilities</h3>
+          <div class="statline"><span>Vertical output</span><b>9:16 · 1080×1920</b></div>
+          <div class="statline"><span>Captions</span><b>Burned-in + SRT</b></div>
+          <div class="statline"><span>Selection</span><b>Transcript heuristics</b></div>
+          <div class="statline"><span>Output codec</span><b>H.264 + AAC</b></div>
+        </section>
+      </aside>
+    </div>
+    <section class="results" id="results">
+      <div class="results-head"><h3>Your rendered clips</h3><span class="count" id="clipCountBadge">0 clips</span></div>
+      <div class="clips" id="clips"></div>
+    </section>
+    <footer>RUSTKLAP · Local media stays local · Review clips before publishing</footer>
+  </div>
+  <script>
+    const $ = id => document.getElementById(id);
+    let selectedVideo = null;
+    const setMessage = (text, error=false) => {
+      const node = $('message');
+      node.textContent = text;
+      node.className = 'message' + (error ? ' error' : '');
+      node.style.display = 'block';
+    };
+    const formatSize = bytes => bytes < 1024*1024 ? (bytes/1024).toFixed(0)+' KB' : (bytes/1024/1024).toFixed(1)+' MB';
+    async function refreshHealth() {
+      try {
+        const response = await fetch('/api/health');
+        const info = await response.json();
+        $('serverStatus').textContent = info.ok ? 'Local engine online' : 'Engine unavailable';
+        $('ffmpegState').textContent = info.ffmpeg ? 'Ready' : 'Missing';
+        $('ffprobeState').textContent = info.ffprobe ? 'Ready' : 'Missing';
+        $('whisperState').textContent = info.whisper ? 'Available' : 'Not installed';
+      } catch (_) {
+        $('serverStatus').textContent = 'Local engine offline';
+        $('ffmpegState').textContent = 'Unknown';
+        $('ffprobeState').textContent = 'Unknown';
+        $('whisperState').textContent = 'Unknown';
+      }
+    }
+    $('videoFile').addEventListener('change', event => {
+      selectedVideo = event.target.files[0] || null;
+      $('videoName').textContent = selectedVideo ? selectedVideo.name : 'No video selected';
+      $('videoSize').textContent = selectedVideo ? formatSize(selectedVideo.size) : '';
+      $('processButton').disabled = !selectedVideo;
+    });
+    $('dropZone').addEventListener('dragover', event => { event.preventDefault(); $('dropZone').classList.add('drag'); });
+    $('dropZone').addEventListener('dragleave', () => $('dropZone').classList.remove('drag'));
+    $('dropZone').addEventListener('drop', event => {
+      event.preventDefault();
+      $('dropZone').classList.remove('drag');
+      if (event.dataTransfer.files.length) {
+        $('videoFile').files = event.dataTransfer.files;
+        $('videoFile').dispatchEvent(new Event('change'));
+      }
+    });
+    function upload(url, file, contentType, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        xhr.setRequestHeader('Content-Type', contentType);
+        xhr.upload.onprogress = event => {
+          if (event.lengthComputable && onProgress) onProgress(Math.round(event.loaded/event.total*100));
+        };
+        xhr.onload = () => {
+          let result;
+          try { result = JSON.parse(xhr.responseText); } catch (_) { reject(new Error('Invalid response from local server')); return; }
+          if (xhr.status < 200 || xhr.status >= 300) reject(new Error(result.details || result.error || 'Processing failed'));
+          else resolve(result);
+        };
+        xhr.onerror = () => reject(new Error('Could not connect to RustKlap. Is the local server running?'));
+        xhr.send(file);
+      });
+    }
+    $('processButton').addEventListener('click', async () => {
+      if (!selectedVideo) return;
+      const count = Math.min(30, Math.max(1, Number($('clipCount').value)||5));
+      const minSeconds = Math.min(180, Math.max(5, Number($('minSeconds').value)||25));
+      const maxSeconds = Math.min(180, Math.max(minSeconds, Number($('maxSeconds').value)||55));
+      const job = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+'-'+Math.random().toString(16).slice(2)).replaceAll('-','');
+      const button = $('processButton');
+      button.disabled = true;
+      $('progressWrap').style.display = 'block';
+      $('progressBar').style.width = '0%';
+      $('progressPercent').textContent = '0%';
+      $('results').style.display = 'none';
+      $('clips').innerHTML = '';
+      try {
+        const transcript = $('transcriptFile').files[0];
+        if (transcript) {
+          $('progressText').textContent = 'Uploading transcript…';
+          await upload('/api/transcript?job='+encodeURIComponent(job), transcript, 'text/plain');
+        }
+        const params = new URLSearchParams({
+          job,
+          filename: selectedVideo.name,
+          count: String(count),
+          min_seconds: String(minSeconds),
+          max_seconds: String(maxSeconds),
+          whisper_model: $('whisperModel').value.trim()
+        });
+        $('progressText').textContent = 'Uploading video…';
+        await upload('/api/process?'+params.toString(), selectedVideo, 'application/octet-stream', percent => {
+          $('progressBar').style.width = percent+'%';
+          $('progressPercent').textContent = percent+'%';
+        }).then(result => {
+          $('progressBar').style.width = '100%';
+          $('progressPercent').textContent = '100%';
+          $('progressText').textContent = 'Render complete';
+          renderClips(result);
+        });
+        setMessage('Finished. Your source video and uploaded transcript were removed from the temporary input folder.');
+      } catch (error) {
+        setMessage(error.message, true);
+        $('progressText').textContent = 'Processing stopped';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    function renderClips(result) {
+      const clips = result.clips || [];
+      $('clipCountBadge').textContent = clips.length+' clips';
+      $('clips').innerHTML = '';
+      for (const clip of clips) {
+        const card = document.createElement('article');
+        card.className = 'clip';
+        const video = document.createElement('video');
+        video.controls = true;
+        video.preload = 'metadata';
+        video.src = clip.url;
+        const meta = document.createElement('div');
+        meta.className = 'clip-meta';
+        const title = document.createElement('strong');
+        title.textContent = clip.name;
+        const actions = document.createElement('div');
+        actions.className = 'clip-actions';
+        const download = document.createElement('a');
+        download.href = clip.url;
+        download.download = clip.name;
+        download.textContent = 'Download MP4';
+        const caption = document.createElement('a');
+        caption.href = clip.url.replace(/clip_\d+\.mp4$/, clip.name.replace('clip_','captions_').replace('.mp4','.srt'));
+        caption.textContent = 'Caption file';
+        caption.download = caption.href.split('/').pop();
+        actions.append(download, caption);
+        meta.append(title, actions);
+        card.append(video, meta);
+        $('clips').append(card);
+      }
+      $('results').style.display = clips.length ? 'block' : 'none';
+    }
+    refreshHealth();
+  </script>
+</body>
+</html>
