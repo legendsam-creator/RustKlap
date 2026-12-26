@@ -222,5 +222,8 @@ curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
 grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
 grep -q '"aspect_ratio":"9:16"' "$tmp_dir/saved-sessions.json"
 grep -q '"name":"clip_01.mp4"' "$tmp_dir/saved-sessions.json"
+grep -q '"name":"clip_01_edit_01.mp4"' "$tmp_dir/saved-sessions.json"
+grep -q '"name":"clip_01_edit_02.mp4"' "$tmp_dir/saved-sessions.json"
+grep -q '"is_revision":true' "$tmp_dir/saved-sessions.json"
 
 echo "RustKlap CLI, bilingual UI/API, editing, sequence export and saved-session smoke tests passed."
