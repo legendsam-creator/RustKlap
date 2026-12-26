@@ -15,6 +15,7 @@ jobs:
             else
               cargo generate-lockfile
             fi
+            cat Cargo.lock
       - run:
           name: Install FFmpeg for the media smoke test
           command: |
