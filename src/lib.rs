@@ -39,7 +39,7 @@ pub fn parse_srt(input: &str) -> Vec<Cue> {
     let normalized = input
         .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n")
-        .replace('\r', "\n');
+        .replace('\r', "\n");
     let mut cues = Vec::new();
 
     for block in normalized.split("\n\n") {
