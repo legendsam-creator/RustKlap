@@ -575,7 +575,7 @@ fn lip_motion_score(
     // caused by head turns, lighting shifts, and camera movement.
     let mouth_delta = average_pixel_difference(previous_mouth, current_mouth);
     let control_delta = average_pixel_difference(previous_control, current_control);
-    (mouth_delta - control_delta * 0.72).max(0.0)
+    (mouth_delta - control_delta).max(0.0)
 }
 
 #[cfg(feature = "face-tracking")]
