@@ -11,11 +11,11 @@ The first milestone is a **working command-line pipeline**:
 - Rank candidate clip windows with transparent transcript heuristics.
 - Select clips with limited overlap.
 - Render 9:16 MP4s with burned-in captions using FFmpeg.
-- Write a CSV manifest containing clip timings, scores, and transcript excerpts.
+- Write a CSV manifest containing clip timings, scores, and transcript excerpts.\n- Serve a browser-based upload, progress, preview, and download workflow from a loopback-only local server.
 
-All media processing runs on the user's machine. The core Rust application has no third-party Cargo dependencies and does not upload video to a service.
+All media processing runs on the user's machine. The Rust application has no third-party Cargo dependencies and does not upload video to a service. The local server binds to `127.0.0.1` only; uploaded source media is streamed to disk and removed from the temporary input folder after processing.
 
-This is an early MVP, not a feature-complete Klap replacement. It does not yet provide a browser UI, face-aware reframing, speaker diarization, animated captions, cloud processing, or social publishing. Ranking is heuristic rather than a trained AI model. Review outputs before publishing.
+This is an early MVP, not a feature-complete Klap replacement. It does not yet provide face-aware reframing, speaker diarization, animated caption themes, scene-aware narrative editing, cloud processing, or social publishing. Ranking is heuristic rather than a trained AI model. Review outputs before publishing.
 
 ## Requirements
 
@@ -35,7 +35,7 @@ cargo build --release
 
 The executable is `target/release/rustklap` (Windows: `target\\release\\rustklap.exe`).
 
-## Usage with an existing transcript
+## Browser studio\n\nBuild the application, then start the local studio:\n\n```sh\ncargo build --release\ncargo run --release -- serve\n```\n\nOpen `http://127.0.0.1:8787`. The UI supports direct video upload, optional SRT transcript upload, an optional path to a locally installed whisper.cpp model, clip count and duration settings, upload progress, playback previews, and MP4/SRT downloads. Use `rustklap serve --port 8787 --data rustklap-data` to set the port and data directory explicitly.\n\nFor Windows, run `windows\\run-rustklap-studio.bat` after building the release executable.\n\n## Usage with an existing transcript
 
 ```sh
 rustklap "interview.mp4" \
