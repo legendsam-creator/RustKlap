@@ -14,6 +14,9 @@
     header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:34px}
     .brand{display:flex;align-items:center;gap:12px}
     .mark{width:42px;height:42px;display:grid;place-items:center;border:1px solid #8c6b2e;border-radius:13px;color:#f4c768;background:linear-gradient(145deg,#221a0c,#101114);font-weight:900;font-size:17px;box-shadow:0 0 28px #d49a301c}
+    .header-tools{display:flex;align-items:center;gap:12px}
+    .language-picker{display:flex;align-items:center;gap:7px;color:#9b9da4;font-size:11px;white-space:nowrap}
+    .language-picker select{width:auto;min-width:116px;margin:0;padding:8px 10px}
     .brand h1{font-size:17px;letter-spacing:.11em;margin:0;font-weight:750}
     .brand p{font-size:11px;color:#8a8b90;letter-spacing:.12em;margin:3px 0 0;text-transform:uppercase}
     .status{display:flex;align-items:center;gap:8px;border:1px solid #25272d;background:#111318;padding:9px 12px;border-radius:999px;font-size:12px;color:#a9abb1}
@@ -111,7 +114,10 @@
   <div class="shell">
     <header>
       <div class="brand"><div class="mark">RK</div><div><h1>RUSTKLAP</h1><p>Local video studio</p></div></div>
-      <div class="status"><i class="dot"></i><span id="serverStatus">Checking local engine…</span></div>
+      <div class="header-tools">
+        <label class="language-picker"><span>Language</span><select id="uiLanguage" aria-label="Interface language"><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+        <div class="status"><i class="dot"></i><span id="serverStatus">Checking local engine…</span></div>
+      </div>
     </header>
     <section class="hero">
       <div class="eyebrow">Private · Local-first · Rust-powered</div>
@@ -172,6 +178,11 @@
         </div>
         <p class="hint">Word highlighting is timed from each transcript cue. Horizontal framing is a manual crop control, not automatic face tracking.</p>
         <div class="optional">
+          <label for="transcriptLanguage">Transcription language</label>
+          <select id="transcriptLanguage"><option value="en">English</option><option value="sw">Kiswahili</option></select>
+          <p class="hint">Used only for local Whisper transcription. Use a multilingual model for Kiswahili; an uploaded SRT is used as provided.</p>
+        </div>
+        <div class="optional">
           <label for="transcriptFile">Optional transcript (.srt)</label>
           <input id="transcriptFile" type="file" accept=".srt,application/x-subrip,text/plain">
           <p class="hint">Providing a transcript avoids a transcription model download. Without one, enter the path to a local whisper.cpp model below.</p>
@@ -223,6 +234,69 @@
   </div>
   <script>
     const $ = id => document.getElementById(id);
+
+    const swText = {"Local video studio":"Studio ya video ya ndani","Checking local engine…":"Inakagua injini ya ndani…","Language":"Lugha","Private · Local-first · Rust-powered":"Faragha · Huchakatwa kwenye kifaa · Imetengenezwa kwa Rust","Turn long videos into":"Geuza video ndefu kuwa","short-form stories.":"hadithi fupi.","Choose a video, add an optional transcript or a local Whisper model, and render portrait, square, 4:5 or landscape clips on this computer. Your source video is processed locally and removed from the temporary upload folder after the job.":"Chagua video, ongeza manukuu au modeli ya Whisper ya ndani, kisha tengeneza klipu za wima, mraba, 4:5 au mlalo kwenye kompyuta hii. Video chanzo huchakatwa hapa na kuondolewa kwenye folda ya muda baada ya kazi.","New editing session":"Kipindi kipya cha uhariri","Upload a source video and configure the clips you want to create.":"Pakia video chanzo na usanidi klipu unazotaka kuunda.","Drop videos here or browse":"Dondosha video hapa au vinjari","Select one or more MP4, MOV, MKV, WEBM, AVI or M4V files · up to 20 GB each":"Chagua faili moja au zaidi za MP4, MOV, MKV, WEBM, AVI au M4V · hadi GB 20 kila moja","No video selected":"Hakuna video iliyochaguliwa","Number of clips":"Idadi ya klipu","Minimum length (s)":"Urefu wa chini (sek.)","Maximum length (s)":"Urefu wa juu (sek.)","Topic or moments to prioritize (optional)":"Mada au matukio ya kupewa kipaumbele (si lazima)","e.g. solar battery design, key results, surprising failures":"mf. muundo wa betri ya jua, matokeo muhimu, hitilafu za kushangaza","Matches words in the transcript and boosts related windows. This is keyword matching, not semantic AI.":"Hulinganisha maneno katika manukuu na kuongeza alama kwa sehemu zinazohusiana. Huu ni ulinganishaji wa maneno, si AI ya kuelewa maana.","Track dominant face for automatic crop framing":"Fuatilia uso mkuu ili kupanga fremu kiotomatiki","Optional and CPU-intensive. Samples frames locally every two seconds. It follows the largest persistent detected face, not the active speaker; manual crop focus remains the fallback.":"Si lazima na hutumia CPU nyingi. Huchukua fremu kila baada ya sekunde mbili. Hufuata uso mkubwa unaoonekana mara kwa mara, si mzungumzaji anayezungumza; mpangilio wa mkono hutumika kama mbadala.","Caption theme":"Mtindo wa manukuu","Classic · yellow word highlight":"Kawaida · neno huangaziwa kwa njano","Punchy · bold emphasis":"Mkazo · msisitizo mzito","Clean · subtle highlight":"Rahisi · uangazaji hafifu","Render profile":"Ubora wa uwasilishaji","Lightweight · 720p class":"Nyepesi · daraja la 720p","Standard · 1080p class":"Kawaida · daraja la 1080p","Aspect ratio":"Uwiano wa picha","Portrait · 9:16":"Wima · 9:16","Square · 1:1":"Mraba · 1:1","Portrait feed · 4:5":"Chapisho la wima · 4:5","Landscape · 16:9":"Mlalo · 16:9","Horizontal framing":"Mpangilio wa mlalo","Word highlighting is timed from each transcript cue. Horizontal framing is a manual crop control, not automatic face tracking.":"Uangazaji wa maneno huwekewa muda kulingana na kila kipande cha manukuu. Mpangilio wa mlalo ni udhibiti wa kukata picha kwa mkono, si ufuatiliaji wa uso kiotomatiki.","Transcription language":"Lugha ya unukuzi","Used only for local Whisper transcription. Use a multilingual model for Kiswahili; an uploaded SRT is used as provided.":"Hutumika tu kwa unukuzi wa ndani kupitia Whisper. Tumia modeli inayotambua lugha nyingi kwa Kiswahili; faili ya SRT utakayopakia hutumika kama ilivyo.","Optional transcript (.srt)":"Manukuu ya ziada (.srt)","Providing a transcript avoids a transcription model download. Without one, enter the path to a local whisper.cpp model below.":"Ukiweka faili ya manukuu, huhitaji kupakua modeli ya unukuzi. Bila faili hiyo, weka njia ya faili ya modeli ya whisper.cpp hapa chini.","Local Whisper model path (optional)":"Njia ya faili ya modeli ya Whisper (si lazima)","models/ggml-base.en.bin":"models/ggml-base.bin","Requires whisper-cli from whisper.cpp already installed. Nothing is downloaded automatically.":"Inahitaji whisper-cli kutoka whisper.cpp iwe tayari imesakinishwa. Hakuna faili inayopakuliwa kiotomatiki.","Generate clips ↗":"Tengeneza klipu ↗","Preparing upload…":"Inatayarisha upakiaji…","Processing environment":"Mazingira ya uchakataji","Tools detected on this computer.":"Zana zilizopatikana kwenye kompyuta hii.","Video encoder":"Kisimbaji video","Media inspector":"Kikagua media","Local transcription":"Unukuzi wa ndani","Processing location":"Mahali pa uchakataji","Checking…":"Inakagua…","Optional":"Si lazima","Local processing.":"Uchakataji wa ndani.","RustKlap binds only to this computer's loopback interface. Video files are streamed to disk, not loaded into memory as a single buffer, and are deleted from the temporary input folder after rendering.":"RustKlap huunganisha tu na kiolesura cha ndani cha kompyuta hii. Faili za video huhamishwa moja kwa moja hadi diski badala ya kupakiwa zote kwenye kumbukumbu, na huondolewa kwenye folda ya muda baada ya uwasilishaji.","Current capabilities":"Uwezo wa sasa","Output layouts":"Miundo ya matokeo","Captions":"Manukuu","Burned-in + SRT":"Yaliyochomekwa + SRT","Selection":"Uteuzi","Transcript heuristics":"Vigezo vya manukuu","Output codec":"Kodeki ya matokeo","Saved local sessions":"Vipindi vilivyohifadhiwa ndani","Refresh list":"Onyesha upya orodha","The 20 most recent completed sessions are stored on this computer. Reopen a session to continue transcript and trim edits.":"Vipindi 20 vya hivi karibuni vilivyokamilika huhifadhiwa kwenye kompyuta hii. Fungua kipindi ili kuendelea kuhariri manukuu na vipande.","Your rendered clips":"Klipu zako zilizotengenezwa","RUSTKLAP · Local media stays local · Review clips before publishing":"RUSTKLAP · Media hubaki kwenye kifaa · Kagua klipu kabla ya kuchapisha","Local engine online":"Injini ya ndani iko tayari","Engine unavailable":"Injini haipatikani","Local engine offline":"Injini ya ndani haifanyi kazi","Ready":"Tayari","Missing":"Haipo","Available":"Inapatikana","Not installed":"Haijasakinishwa","Unknown":"Haijulikani","Invalid response from local server":"Jibu kutoka kwa seva ya ndani si sahihi","Could not connect to RustKlap. Is the local server running?":"Imeshindikana kuunganishwa na RustKlap. Je, seva ya ndani inaendesha?","All renders complete":"Uwasilishaji wote umekamilika","Processing stopped":"Uchakataji umesimamishwa","Download ranking manifest":"Pakua ripoti ya upangaji","Transcript excerpt not available.":"Dondoo la manukuu halipatikani.","Download MP4":"Pakua MP4","Caption file":"Faili ya manukuu","✓ Good match":"✓ Inafaa","Not useful":"Haifai","Saving local preference…":"Inahifadhi mapendeleo ya ndani…","Could not save this rating":"Imeshindikana kuhifadhi ukadiriaji huu","Local clip ranking has enough examples and is now adapting.":"Mfumo wa upangaji umejifunza mifano ya kutosha na sasa unajirekebisha.","Edit transcript, captions and cut":"Hariri manukuu, vichwa na ukataji","In point (seconds)":"Sehemu ya kuanzia (sekunde)","Out point (seconds)":"Sehemu ya kumalizia (sekunde)","Output layout":"Muundo wa matokeo","Horizontal subject focus":"Mahali pa mada ndani ya fremu","Transcript (.srt)":"Faili ya manukuu (.srt)","Loading the clip transcript…":"Inapakia manukuu ya klipu…","Loading the original transcript…":"Inapakia manukuu ya awali…","Could not load this clip transcript.":"Imeshindikana kupakia manukuu ya klipu hii.","Edit cue text or timestamps, then render a new version.":"Hariri maandishi au muda wa kipande cha manukuu, kisha tengeneza toleo jipya.","Open this editor once to load the original transcript first.":"Fungua kihariri hiki mara moja ili kupakia manukuu ya awali.","Choose an in/out range of at least one second inside this clip.":"Chagua muda wa kuanzia na kumalizia wa angalau sekunde moja ndani ya klipu hii.","Rendering an edited version locally…":"Inatengeneza toleo lililohaririwa kwenye kifaa hiki…","Clip edit failed":"Uhariri wa klipu umeshindwa","No completed sessions yet. Your next export will appear here.":"Hakuna kipindi kilichokamilika bado. Kazi yako inayofuata itaonekana hapa.","Could not load saved sessions":"Imeshindikana kupakia vipindi vilivyohifadhiwa","English":"English","Kiswahili":"Kiswahili"};
+    const originalTextNodes = new WeakMap();
+    const originalAttributes = new WeakMap();
+    let currentLanguage = 'en';
+    function translateSwahili(raw) {
+      const clean = raw.trim();
+      if (swText[clean]) return raw.replace(clean, swText[clean]);
+      let match = clean.match(/^(\d+) video\(s\): (.+)$/);
+      if (match) return raw.replace(clean, 'Video ' + match[1] + ': ' + match[2]);
+      match = clean.match(/^Uploading transcript for (.+)…$/);
+      if (match) return raw.replace(clean, 'Inapakia manukuu ya ' + match[1] + '…');
+      match = clean.match(/^Uploading and rendering (\d+)\/(\d+): (.+)$/);
+      if (match) return raw.replace(clean, 'Inapakia na kutengeneza ' + match[1] + '/' + match[2] + ': ' + match[3]);
+      match = clean.match(/^Finished (\d+) video\(s\) and rendered (\d+) clip\(s\)\. Source videos and uploaded transcripts were removed from temporary input storage\.$/);
+      if (match) return raw.replace(clean, 'Imekamilisha video ' + match[1] + ' na kutengeneza klipu ' + match[2] + '. Video chanzo na manukuu yaliyopakiwa yameondolewa kwenye folda ya muda.');
+      match = clean.match(/^(.+) · (\d+) selected clip\(s\)$/);
+      if (match) return raw.replace(clean, match[1] + ' · klipu ' + match[2] + ' zilizochaguliwa');
+      match = clean.match(/^Time (.+)–(.+) · ranking score (.+)$/);
+      if (match) return raw.replace(clean, 'Muda ' + match[1] + '–' + match[2] + ' · alama ya upangaji ' + match[3]);
+      match = clean.match(/^Saved on this computer\. Add more positive and negative ratings to activate learning \((\d+) positive \/ (\d+) negative\)\.$/);
+      if (match) return raw.replace(clean, 'Imehifadhiwa kwenye kompyuta hii. Ongeza ukadiriaji chanya na hasi ili kuanzisha ujifunzaji (' + match[1] + ' chanya / ' + match[2] + ' hasi).');
+      match = clean.match(/^Created (.+) · ([\d.]+)s · (.+) layout at (\d+(?:\.\d+)?)% focus\. The original clip remains unchanged\.$/);
+      if (match) return raw.replace(clean, 'Imetengenezwa ' + match[1] + ' · sekunde ' + match[2] + ' · muundo ' + match[3] + ', mahali ' + match[4] + '%. Klipu ya awali haijabadilishwa.');
+      match = clean.match(/^(.+) · (\d+) clip\(s\) · (.+)$/);
+      if (match) return raw.replace(clean, match[1] + ' · klipu ' + match[2] + ' · ' + match[3]);
+      return raw;
+    }
+    function localizeTextNode(node) {
+      if (!originalTextNodes.has(node)) originalTextNodes.set(node, node.nodeValue || '');
+      const original = originalTextNodes.get(node);
+      node.nodeValue = currentLanguage === 'sw' ? translateSwahili(original) : original;
+    }
+    function applyLanguage(language) {
+      currentLanguage = language === 'sw' ? 'sw' : 'en';
+      document.documentElement.lang = currentLanguage;
+      $('uiLanguage').value = currentLanguage;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) localizeTextNode(node);
+      document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(element => {
+        let originals = originalAttributes.get(element);
+        if (!originals) { originals = {}; originalAttributes.set(element, originals); }
+        if (!('placeholder' in originals)) originals.placeholder = element.getAttribute('placeholder');
+        const original = originals.placeholder;
+        element.setAttribute('placeholder', currentLanguage === 'sw' ? (swText[original] || original) : original);
+      });
+      try { localStorage.setItem('rustklap-language', currentLanguage); } catch (_) {}
+    }
+    const savedLanguage = (() => { try { return localStorage.getItem('rustklap-language') || 'en'; } catch (_) { return 'en'; } })();
+    const languageObserver = new MutationObserver(records => {
+      if (currentLanguage !== 'sw') return;
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType === Node.TEXT_NODE) localizeTextNode(node);
+        else {
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let textNode;
+          while ((textNode = walker.nextNode())) localizeTextNode(textNode);
+        }
+      }
+    });
+    languageObserver.observe(document.body, {childList:true,subtree:true});
+
     let selectedVideos = [];
     const setMessage = (text, error=false) => {
       const node = $('message');
@@ -326,7 +400,8 @@
             aspect_ratio: $('aspectRatio').value,
             prompt: $('topicPrompt').value.trim(),
             face_tracking: $('faceTracking').checked ? 'true' : 'false',
-            whisper_model: $('whisperModel').value.trim()
+            whisper_model: $('whisperModel').value.trim(),
+            language: $('transcriptLanguage').value
           });
           $('progressText').textContent = 'Uploading and rendering ' + (completedFiles+1) + '/' + videos.length + ': ' + videoFile.name;
           const result = await upload('/api/process?'+params.toString(), videoFile, 'application/octet-stream', percent => {
@@ -642,6 +717,8 @@
         container.append(empty);
       }
     }
+    $('uiLanguage').addEventListener('change', event => { applyLanguage(event.target.value); });
+    applyLanguage(savedLanguage);
     $('refreshSessions').addEventListener('click', refreshSavedSessions);
     refreshHealth();
     refreshSavedSessions();
