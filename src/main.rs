@@ -1,0 +1,382 @@
+use rustklap::{choose_non_overlapping, find_candidates, parse_srt, slice_srt, Candidate, Cue};
+use std::env;
+use std::error::Error;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+struct Options {
+    input: PathBuf,
+    output: PathBuf,
+    transcript: Option<PathBuf>,
+    whisper_model: Option<PathBuf>,
+    count: usize,
+    min_seconds: f64,
+    max_seconds: f64,
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("\nRustKlap error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_help();
+        return Ok(());
+    }
+    if args[0] == "check" {
+        return check_dependencies();
+    }
+
+    let options = parse_args(&args)?;
+    check_binary("ffmpeg")?;
+    check_binary("ffprobe")?;
+    if !options.input.is_file() {
+        return Err(format!("Input video does not exist: {}", options.input.display()).into());
+    }
+
+    // FFmpeg changes its working directory to the output folder to resolve SRT
+    // paths. Canonical paths keep relative input/output arguments working.
+    let input = options.input.canonicalize()?;
+    let output = if options.output.is_absolute() {
+        options.output.clone()
+    } else {
+        env::current_dir()?.join(&options.output)
+    };
+    fs::create_dir_all(&output)?;
+
+    let duration = probe_duration(&input)?;
+    println!("Video duration: {:.1}s", duration);
+    if duration < options.min_seconds {
+        return Err(format!(
+            "Video is shorter than the requested minimum clip length ({:.0}s)",
+            options.min_seconds
+        )
+        .into());
+    }
+
+    let transcript_path = match options.transcript {
+        Some(path) => path,
+        None => {
+            let model = options
+                .whisper_model
+                .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from))
+                .or_else(|| env::var_os("CLIPFORGE_WHISPER_MODEL").map(PathBuf::from));
+            let Some(model_path) = model else {
+                return Err("No transcript supplied. Provide --transcript video.srt, or set --whisper-model / RUSTKLAP_WHISPER_MODEL to enable local Whisper transcription.".into());
+            };
+            transcribe(&input, &output, &model_path)?
+        }
+    };
+
+    let transcript_text = fs::read_to_string(&transcript_path)?;
+    let cues = parse_srt(&transcript_text);
+    if cues.is_empty() {
+        return Err(format!(
+            "No valid subtitle cues were found in {}",
+            transcript_path.display()
+        )
+        .into());
+    }
+
+    let ranked = find_candidates(
+        &cues,
+        duration,
+        options.min_seconds,
+        options.max_seconds,
+    );
+    let selected = choose_non_overlapping(ranked, options.count);
+    if selected.is_empty() {
+        return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
+    }
+
+    println!(
+        "Selected {} candidate clips. Rendering vertical 9:16 videos...",
+        selected.len()
+    );
+    write_manifest(&output, &selected)?;
+    for (index, candidate) in selected.iter().enumerate() {
+        render_clip(index + 1, candidate, &cues, &input, &output)?;
+    }
+
+    println!("\nDone. Files saved in: {}", output.canonicalize()?.display());
+    println!("Review the clips before publishing. RustKlap ranks transcript windows with transparent heuristics; it does not judge factual accuracy or guarantee virality.");
+    Ok(())
+}
+
+fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
+    let input = args.first().ok_or("Missing input video path")?;
+    if input.starts_with('-') {
+        return Err("The first argument must be the input video path.".into());
+    }
+
+    let mut options = Options {
+        input: PathBuf::from(input),
+        output: PathBuf::from("rustklap-output"),
+        transcript: None,
+        whisper_model: None,
+        count: 5,
+        min_seconds: 25.0,
+        max_seconds: 55.0,
+    };
+
+    let mut index = 1;
+    while index < args.len() {
+        let flag = &args[index];
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| format!("Missing value after {flag}"))?;
+        match flag.as_str() {
+            "--out" => options.output = PathBuf::from(value),
+            "--transcript" => options.transcript = Some(PathBuf::from(value)),
+            "--whisper-model" => options.whisper_model = Some(PathBuf::from(value)),
+            "--count" => options.count = value.parse()?,
+            "--min-seconds" => options.min_seconds = value.parse()?,
+            "--max-seconds" => options.max_seconds = value.parse()?,
+            _ => return Err(format!("Unknown option: {flag}").into()),
+        }
+        index += 2;
+    }
+
+    if options.count == 0 || options.count > 30 {
+        return Err("--count must be between 1 and 30".into());
+    }
+    if !options.min_seconds.is_finite()
+        || !options.max_seconds.is_finite()
+        || options.min_seconds < 5.0
+        || options.max_seconds < options.min_seconds
+        || options.max_seconds > 180.0
+    {
+        return Err("Use --min-seconds >= 5 and --max-seconds between min-seconds and 180".into());
+    }
+    Ok(options)
+}
+
+fn check_binary(binary: &str) -> Result<(), Box<dyn Error>> {
+    let result = Command::new(binary)
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match result {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(format!(
+            "'{binary}' was not found or could not run. Install FFmpeg and make sure {binary}.exe is on PATH."
+        )
+        .into()),
+    }
+}
+
+fn check_dependencies() -> Result<(), Box<dyn Error>> {
+    for binary in ["ffmpeg", "ffprobe"] {
+        match Command::new(binary).arg("-version").output() {
+            Ok(output) if output.status.success() => println!("[OK] {binary}"),
+            _ => println!("[MISSING] {binary} — install FFmpeg and add it to PATH"),
+        }
+    }
+    match Command::new("whisper-cli")
+        .arg("--help")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Ok(_) => println!("[OK] whisper-cli (optional; requires a compatible model file)"),
+        Err(_) => println!(
+            "[OPTIONAL] whisper-cli not found; use an existing SRT transcript instead"
+        ),
+    }
+    Ok(())
+}
+
+fn probe_duration(input: &Path) -> Result<f64, Box<dyn Error>> {
+    let output = Command::new("ffprobe")
+        .args([
+            OsStr::new("-v"),
+            OsStr::new("error"),
+            OsStr::new("-show_entries"),
+            OsStr::new("format=duration"),
+            OsStr::new("-of"),
+            OsStr::new("default=noprint_wrappers=1:nokey=1"),
+        ])
+        .arg(input)
+        .output()?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+
+    let value = String::from_utf8(output.stdout)?.trim().parse::<f64>()?;
+    if !value.is_finite() || value <= 0.0 {
+        return Err("ffprobe returned an invalid duration".into());
+    }
+    Ok(value)
+}
+
+fn transcribe(input: &Path, output: &Path, model: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    if !model.is_file() {
+        return Err(format!("Whisper model file does not exist: {}", model.display()).into());
+    }
+    check_binary("whisper-cli")?;
+
+    let wav_path = output.join("rustklap-audio-16k.wav");
+    let audio = Command::new("ffmpeg")
+        .args(["-y", "-i"])
+        .arg(input)
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+        .arg(&wav_path)
+        .output()?;
+    if !audio.status.success() {
+        return Err(format!(
+            "Audio extraction failed: {}",
+            String::from_utf8_lossy(&audio.stderr)
+        )
+        .into());
+    }
+
+    let base = output.join("rustklap-transcript");
+    let result = Command::new("whisper-cli")
+        .arg("-m")
+        .arg(model)
+        .arg("-f")
+        .arg(&wav_path)
+        .arg("-osrt")
+        .arg("-of")
+        .arg(&base)
+        .output()?;
+    if !result.status.success() {
+        return Err(format!(
+            "Whisper transcription failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+        .into());
+    }
+
+    let srt = output.join("rustklap-transcript.srt");
+    if !srt.is_file() {
+        return Err("whisper-cli completed but did not create the expected SRT file. Check the whisper.cpp version and CLI options.".into());
+    }
+    Ok(srt)
+}
+
+fn render_clip(
+    index: usize,
+    candidate: &Candidate,
+    cues: &[Cue],
+    input: &Path,
+    output: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let caption_name = format!("captions_{index:02}.srt");
+    let caption_path = output.join(&caption_name);
+    fs::write(&caption_path, slice_srt(cues, candidate.start, candidate.end))?;
+
+    let clip_name = format!("clip_{index:02}.mp4");
+    let filter = format!(
+        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,subtitles={}:force_style='FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,Alignment=2,MarginV=180'",
+        caption_name
+    );
+    let duration = candidate.end - candidate.start;
+    let result = Command::new("ffmpeg")
+        .current_dir(output)
+        .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+        .arg(format!("{:.3}", candidate.start))
+        .arg("-i")
+        .arg(input)
+        .arg("-t")
+        .arg(format!("{duration:.3}"))
+        .arg("-vf")
+        .arg(filter)
+        .args([
+            "-r",
+            "30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "24",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&clip_name)
+        .output()?;
+
+    if !result.status.success() {
+        return Err(format!(
+            "FFmpeg failed while rendering {clip_name}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+        .into());
+    }
+    println!(
+        "[OK] {} ({:.1}s–{:.1}s, score {:.2})",
+        output.join(&clip_name).display(),
+        candidate.start,
+        candidate.end,
+        candidate.score
+    );
+    Ok(())
+}
+
+fn write_manifest(output: &Path, clips: &[Candidate]) -> Result<(), Box<dyn Error>> {
+    let mut report = String::from("clip,start_seconds,end_seconds,score,transcript_excerpt\n");
+    for (index, clip) in clips.iter().enumerate() {
+        let excerpt = clip
+            .excerpt
+            .replace('"', "'")
+            .replace(',', ";")
+            .replace('\n', " ");
+        report.push_str(&format!(
+            "clip_{:02}.mp4,{:.3},{:.3},{:.3},\"{}\"\n",
+            index + 1,
+            clip.start,
+            clip.end,
+            clip.score,
+            excerpt
+        ));
+    }
+    fs::write(output.join("manifest.csv"), report)?;
+    Ok(())
+}
+
+fn print_help() {
+    println!(r#"RustKlap — local-first long-video to short-clips
+
+USAGE:
+  rustklap <input-video> [options]
+  rustklap check
+
+OPTIONS:
+  --out <folder>              Output folder (default: rustklap-output)
+  --transcript <file.srt>     Use an existing subtitle transcript
+  --whisper-model <model>     Transcribe locally with whisper.cpp (optional)
+  --count <n>                 Number of clips (default: 5, max: 30)
+  --min-seconds <n>           Minimum clip length (default: 25)
+  --max-seconds <n>           Maximum clip length (default: 55, max: 180)
+
+EXAMPLE:
+  rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
+  rustklap "talk.mp4" --whisper-model "models/ggml-base.en.bin" --out "shorts"
+
+REQUIREMENTS:
+  FFmpeg + ffprobe on PATH. whisper-cli and a compatible model are optional.
+
+NOTES:
+  Selection uses transcript heuristics, not a trained recommendation model.
+  Review timing, framing, captions and rights before publishing.
+"#);
+}
