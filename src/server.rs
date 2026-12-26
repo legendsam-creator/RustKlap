@@ -217,6 +217,16 @@ fn handle_connection(
                 .map(|value| value.to_ascii_lowercase())
                 .unwrap_or_else(|| "light".to_string());
             let quality = if quality == "standard" { "standard" } else { "light" };
+            let aspect_ratio = params
+                .get("aspect_ratio")
+                .map(String::as_str)
+                .unwrap_or("9:16");
+            if !matches!(aspect_ratio, "9:16" | "1:1" | "4:5" | "16:9") {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\"error\":\"Aspect ratio must be 9:16, 1:1, 4:5 or 16:9\"}")?;
+                return Ok(());
+            }
             if max_seconds < min_seconds {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -242,6 +252,8 @@ fn handle_connection(
                 .arg(format!("{focus_x:.1}"))
                 .arg("--quality")
                 .arg(quality)
+                .arg("--aspect-ratio")
+                .arg(aspect_ratio)
                 .arg("--editable");
             if transcript_path.is_file() {
                 command.arg("--transcript").arg(&transcript_path);
@@ -287,8 +299,9 @@ fn handle_connection(
                     }
                     clips.sort();
                     let body = format!(
-                        "{{\"ok\":true,\"job\":\"{}\",\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        "{{\"ok\":true,\"job\":\"{}\",\"aspect_ratio\":\"{}\",\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
                         job,
+                        aspect_ratio,
                         job,
                         clips.join(","),
                         clips.len()

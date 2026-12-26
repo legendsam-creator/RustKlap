@@ -10,7 +10,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
 - Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
 - Transcript-window highlight ranking and non-overlapping clip selection.
-- 9:16 MP4 rendering with FFmpeg: lightweight 720×1280 by default or standard 1080×1920.
+- FFmpeg MP4 rendering in 9:16, 1:1, 4:5 or 16:9 layouts, with lightweight and standard resolution profiles.
 - Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
@@ -59,7 +59,7 @@ Optional server settings:
 rustklap serve --port 8787 --data rustklap-data
 ```
 
-The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean caption-free vertical intermediate for every selected clip, allowing the transcript editor to change cue text/timing and trim in/out points without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
+The studio supports multiple videos in a sequential batch, an optional shared SRT transcript, optional local Whisper model path, clip count, minimum/maximum duration, caption theme, manual horizontal crop focus, four output aspect ratios (9:16, 1:1, 4:5 and 16:9), and a 720p/1080p render profile. Lightweight 720p is the default. Each browser job also keeps a clean caption-free vertical intermediate for every selected clip, allowing the transcript editor to change cue text/timing and trim in/out points without reusing an already-captioned MP4. These intermediates use additional disk space; delete the corresponding folder under `rustklap-data/jobs/` when finished.
 
 ## CLI with an existing transcript
 
@@ -72,6 +72,7 @@ rustklap "interview.mp4" \
   --caption-style punchy \
   --focus-x 58 \
   --quality light \
+  --aspect-ratio 9:16 \
   --out "rustklap-output"
 ```
 

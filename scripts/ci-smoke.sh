@@ -52,6 +52,14 @@ test -s "$tmp_dir/cli-output/manifest.csv"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip")" = "720x1280"
 ffprobe -v error -show_entries format=duration -of csv=p=0 "$clip" >/dev/null
 
+cargo run --release --locked -- "$tmp_dir/source.mp4" \
+  --transcript "$tmp_dir/source.srt" \
+  --count 1 --min-seconds 10 --max-seconds 12 \
+  --caption-style clean --aspect-ratio 1:1 --quality light \
+  --out "$tmp_dir/square-output"
+test -s "$tmp_dir/square-output/clip_01.mp4"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/square-output/clip_01.mp4")" = "720x720"
+
 ./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
 server_pid=$!
 ready=0

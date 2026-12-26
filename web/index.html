@@ -98,7 +98,7 @@
     <section class="hero">
       <div class="eyebrow">Private · Local-first · Rust-powered</div>
       <h2>Turn long videos into<br><span style="color:#e6bd68">short-form stories.</span></h2>
-      <p>Choose a video, add an optional transcript or a local Whisper model, and render vertical clips on this computer. Your source video is processed locally and removed from the temporary upload folder after the job.</p>
+      <p>Choose a video, add an optional transcript or a local Whisper model, and render portrait, square, 4:5 or landscape clips on this computer. Your source video is processed locally and removed from the temporary upload folder after the job.</p>
     </section>
     <div class="grid">
       <section class="panel">
@@ -126,8 +126,16 @@
           </label>
           <label>Render profile
             <select id="quality">
-              <option value="light">Lightweight · 720 × 1280</option>
-              <option value="standard">Standard · 1080 × 1920</option>
+              <option value="light">Lightweight · 720p class</option>
+              <option value="standard">Standard · 1080p class</option>
+            </select>
+          </label>
+          <label>Aspect ratio
+            <select id="aspectRatio">
+              <option value="9:16">Portrait · 9:16</option>
+              <option value="1:1">Square · 1:1</option>
+              <option value="4:5">Portrait feed · 4:5</option>
+              <option value="16:9">Landscape · 16:9</option>
             </select>
           </label>
           <label>Horizontal framing <span id="focusValue" style="color:#e4b75a">50%</span>
@@ -164,7 +172,7 @@
         <div class="local-note"><strong>Local processing.</strong><br>RustKlap binds only to this computer's loopback interface. Video files are streamed to disk, not loaded into memory as a single buffer, and are deleted from the temporary input folder after rendering.</div>
         <section class="panel">
           <h3>Current capabilities</h3>
-          <div class="statline"><span>Vertical output</span><b>9:16 · 1080×1920</b></div>
+          <div class="statline"><span>Output layouts</span><b>9:16 · 1:1 · 4:5 · 16:9</b></div>
           <div class="statline"><span>Captions</span><b>Burned-in + SRT</b></div>
           <div class="statline"><span>Selection</span><b>Transcript heuristics</b></div>
           <div class="statline"><span>Output codec</span><b>H.264 + AAC</b></div>
@@ -279,6 +287,7 @@
             caption_style: captionStyle,
             focus_x: String(focusX),
             quality: $('quality').value,
+            aspect_ratio: $('aspectRatio').value,
             whisper_model: $('whisperModel').value.trim()
           });
           $('progressText').textContent = 'Uploading and rendering ' + (completedFiles+1) + '/' + videos.length + ': ' + videoFile.name;
@@ -331,6 +340,8 @@
         const video = document.createElement('video');
         video.controls = true;
         video.preload = 'metadata';
+        const previewRatios = {'9:16':'9 / 16','1:1':'1 / 1','4:5':'4 / 5','16:9':'16 / 9'};
+        video.style.aspectRatio = previewRatios[result.aspect_ratio] || '9 / 16';
         video.src = clip.url;
         const meta = document.createElement('div');
         meta.className = 'clip-meta';

@@ -19,6 +19,7 @@ struct Options {
     caption_style: String,
     focus_x: f64,
     quality: String,
+    aspect_ratio: String,
     keep_editable: bool,
 }
 
@@ -27,6 +28,7 @@ struct RenderSettings<'a> {
     caption_style: &'a str,
     focus_x: f64,
     quality: &'a str,
+    aspect_ratio: &'a str,
 }
 
 fn main() {
@@ -114,6 +116,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         caption_style: &options.caption_style,
         focus_x: options.focus_x,
         quality: &options.quality,
+        aspect_ratio: &options.aspect_ratio,
     };
     for (index, candidate) in selected.iter().enumerate() {
         render_clip(
@@ -152,6 +155,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         caption_style: "classic".to_string(),
         focus_x: 50.0,
         quality: "light".to_string(),
+        aspect_ratio: "9:16".to_string(),
         keep_editable: false,
     };
 
@@ -176,6 +180,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--caption-style" => options.caption_style = value.to_ascii_lowercase(),
             "--focus-x" => options.focus_x = value.parse()?,
             "--quality" => options.quality = value.to_ascii_lowercase(),
+            "--aspect-ratio" => options.aspect_ratio = value.to_string(),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -200,6 +205,9 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     }
     if !matches!(options.quality.as_str(), "light" | "standard") {
         return Err("--quality must be light (720p) or standard (1080p)".into());
+    }
+    if !matches!(options.aspect_ratio.as_str(), "9:16" | "1:1" | "4:5" | "16:9") {
+        return Err("--aspect-ratio must be 9:16, 1:1, 4:5 or 16:9".into());
     }
     Ok(options)
 }
@@ -314,6 +322,20 @@ fn transcribe(input: &Path, output: &Path, model: &Path) -> Result<PathBuf, Box<
     Ok(srt)
 }
 
+fn output_dimensions(quality: &str, aspect_ratio: &str) -> (u32, u32) {
+    let standard = quality == "standard";
+    match (aspect_ratio, standard) {
+        ("1:1", true) => (1080, 1080),
+        ("1:1", false) => (720, 720),
+        ("4:5", true) => (1080, 1350),
+        ("4:5", false) => (720, 900),
+        ("16:9", true) => (1920, 1080),
+        ("16:9", false) => (1280, 720),
+        ("9:16", true) => (1080, 1920),
+        _ => (720, 1280),
+    }
+}
+
 fn render_clip(
     index: usize,
     candidate: &Candidate,
@@ -323,11 +345,7 @@ fn render_clip(
     settings: RenderSettings<'_>,
     keep_editable: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let (width, height) = if settings.quality == "standard" {
-        (1080u32, 1920u32)
-    } else {
-        (720u32, 1280u32)
-    };
+    let (width, height) = output_dimensions(settings.quality, settings.aspect_ratio);
     let caption_name = format!("captions_{index:02}.srt");
     let caption_path = output.join(&caption_name);
     fs::write(
@@ -598,7 +616,8 @@ OPTIONS:
   --caption-style <name>      classic, punchy or clean word-highlighting captions
   --focus-x <0-100>           Manual horizontal crop focus (default: 50)
   --quality <name>            light (720p, default) or standard (1080p)
-  --editable                  Keep clean vertical intermediates for later edits
+  --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
+  --editable                  Keep clean intermediates for later edits
 
 EXAMPLE:
   rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
@@ -611,6 +630,7 @@ NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   --focus-x sets a manual crop position; automatic face tracking is not included.
   --quality light reduces pixel count for lower-resource computers.
+  --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
 
@@ -624,6 +644,14 @@ LOCAL STUDIO:
 #[cfg(test)]
 mod caption_tests {
     use super::*;
+
+    #[test]
+    fn output_dimensions_cover_supported_aspect_ratios() {
+        assert_eq!(output_dimensions("light", "9:16"), (720, 1280));
+        assert_eq!(output_dimensions("light", "1:1"), (720, 720));
+        assert_eq!(output_dimensions("standard", "4:5"), (1080, 1350));
+        assert_eq!(output_dimensions("standard", "16:9"), (1920, 1080));
+    }
 
     #[test]
     fn ass_builder_writes_word_highlight_and_style() {
