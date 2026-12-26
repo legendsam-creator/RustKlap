@@ -532,7 +532,7 @@ mod caption_tests {
             end: 3.0,
             text: "Hello world".to_string(),
         }];
-        let ass = build_ass(&cues, 0.0, 4.0, "punchy");
+        let ass = build_ass(&cues, 0.0, 4.0, "punchy", 1080, 1920);
         assert!(ass.contains("Fontsize,"));
         assert!(ass.contains("62,"));
         assert!(ass.contains("PlayResX: 1080"));
