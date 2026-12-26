@@ -16,6 +16,8 @@ struct Options {
     count: usize,
     min_seconds: f64,
     max_seconds: f64,
+    caption_style: String,
+    focus_x: f64,
 }
 
 fn main() {
@@ -100,7 +102,15 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     write_manifest(&output, &selected)?;
     for (index, candidate) in selected.iter().enumerate() {
-        render_clip(index + 1, candidate, &cues, &input, &output)?;
+        render_clip(
+            index + 1,
+            candidate,
+            &cues,
+            &input,
+            &output,
+            &options.caption_style,
+            options.focus_x,
+        )?;
     }
 
     println!(
@@ -125,6 +135,8 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         count: 5,
         min_seconds: 25.0,
         max_seconds: 55.0,
+        caption_style: "classic".to_string(),
+        focus_x: 50.0,
     };
 
     let mut index = 1;
@@ -140,6 +152,8 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--count" => options.count = value.parse()?,
             "--min-seconds" => options.min_seconds = value.parse()?,
             "--max-seconds" => options.max_seconds = value.parse()?,
+            "--caption-style" => options.caption_style = value.to_ascii_lowercase(),
+            "--focus-x" => options.focus_x = value.parse()?,
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -155,6 +169,12 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         || options.max_seconds > 180.0
     {
         return Err("Use --min-seconds >= 5 and --max-seconds between min-seconds and 180".into());
+    }
+    if !matches!(options.caption_style.as_str(), "classic" | "punchy" | "clean") {
+        return Err("--caption-style must be classic, punchy, or clean".into());
+    }
+    if !options.focus_x.is_finite() || !(0.0..=100.0).contains(&options.focus_x) {
+        return Err("--focus-x must be between 0 and 100".into());
     }
     Ok(options)
 }
@@ -275,6 +295,8 @@ fn render_clip(
     cues: &[Cue],
     input: &Path,
     output: &Path,
+    caption_style: &str,
+    focus_x: f64,
 ) -> Result<(), Box<dyn Error>> {
     let caption_name = format!("captions_{index:02}.srt");
     let caption_path = output.join(&caption_name);
@@ -283,10 +305,16 @@ fn render_clip(
         slice_srt(cues, candidate.start, candidate.end),
     )?;
 
+    let ass_name = format!("captions_{index:02}.ass");
+    let ass_path = output.join(&ass_name);
+    fs::write(
+        &ass_path,
+        build_ass(cues, candidate.start, candidate.end, caption_style),
+    )?;
+
     let clip_name = format!("clip_{index:02}.mp4");
     let filter = format!(
-        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,subtitles={}:force_style='FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,Alignment=2,MarginV=180'",
-        caption_name
+        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:x='(iw-ow)*{focus_x:.2}/100':y='(ih-oh)/2',setsar=1,subtitles={ass_name}"
     );
     let duration = candidate.end - candidate.start;
     let result = Command::new("ffmpeg")
@@ -337,6 +365,92 @@ fn render_clip(
     Ok(())
 }
 
+fn ass_timestamp(seconds: f64) -> String {
+    let centiseconds = (seconds.max(0.0) * 100.0).round() as u64;
+    let hours = centiseconds / 360_000;
+    let minutes = (centiseconds / 6_000) % 60;
+    let secs = (centiseconds / 100) % 60;
+    let fraction = centiseconds % 100;
+    format!("{hours}:{minutes:02}:{secs:02}.{fraction:02}")
+}
+
+fn ass_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
+}
+
+fn build_ass(cues: &[Cue], start: f64, end: f64, caption_style: &str) -> String {
+    let style_line = match caption_style {
+        "punchy" => "Style: Default,Arial,62,&H00FFFFFF,&H0000B5FF,&H00101010,&H64000000,1,0,0,0,100,100,0,0,1,5,2,2,70,70,180,1",
+        "clean" => "Style: Default,Arial,46,&H00FFFFFF,&H0069D4F2,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,80,80,160,1",
+        _ => "Style: Default,Arial,54,&H00FFFFFF,&H0000C7FF,&H00101010,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,70,70,180,1",
+    };
+    let mut ass = format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n{style_line}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    );
+
+    for cue in cues.iter().filter(|cue| cue.end > start && cue.start < end) {
+        let cue_start = cue.start.max(start) - start;
+        let cue_end = cue.end.min(end) - start;
+        let words: Vec<&str> = cue.text.split_whitespace().collect();
+        if words.is_empty() || cue_end <= cue_start {
+            continue;
+        }
+
+        let weights: Vec<u64> = words
+            .iter()
+            .map(|word| word.chars().count().clamp(1, 15) as u64)
+            .collect();
+        let total_weight: u64 = weights.iter().sum();
+        let total_cs = (((cue_end - cue_start) * 100.0).round() as u64).max(1);
+        let mut assigned = 0u64;
+        let mut karaoke = String::new();
+
+        for (index, word) in words.iter().enumerate() {
+            let remaining = total_cs.saturating_sub(assigned);
+            let duration = if index + 1 == words.len() {
+                remaining
+            } else {
+                ((weights[index] * total_cs / total_weight).max(1)).min(remaining)
+            };
+            assigned += duration;
+            karaoke.push_str(&format!("{{\\kf{duration}}}{}", ass_escape(word)));
+            if index + 1 < words.len() {
+                karaoke.push(' ');
+            }
+        }
+
+        ass.push_str(&format!(
+            "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+            ass_timestamp(cue_start),
+            ass_timestamp(cue_end),
+            karaoke
+        ));
+    }
+    ass
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::*;
+
+    #[test]
+    fn ass_builder_writes_word_highlight_and_style() {
+        let cues = vec![Cue {
+            start: 1.0,
+            end: 3.0,
+            text: "Hello world".to_string(),
+        }];
+        let ass = build_ass(&cues, 0.0, 4.0, "punchy");
+        assert!(ass.contains("Fontsize,"));
+        assert!(ass.contains("62,"));
+        assert!(ass.contains("{\\kf"));
+        assert!(ass.contains("Hello"));
+        assert!(ass.contains("world"));
+    }
+}
+
 fn write_manifest(output: &Path, clips: &[Candidate]) -> Result<(), Box<dyn Error>> {
     let mut report = String::from("clip,start_seconds,end_seconds,score,transcript_excerpt\n");
     for (index, clip) in clips.iter().enumerate() {
@@ -374,6 +488,8 @@ OPTIONS:
   --count <n>                 Number of clips (default: 5, max: 30)
   --min-seconds <n>           Minimum clip length (default: 25)
   --max-seconds <n>           Maximum clip length (default: 55, max: 180)
+  --caption-style <name>      classic, punchy or clean word-highlighting captions
+  --focus-x <0-100>           Manual horizontal crop focus (default: 50)
 
 EXAMPLE:
   rustklap "talk.mp4" --transcript "talk.srt" --count 5 --out "shorts"
@@ -384,6 +500,7 @@ REQUIREMENTS:
 
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
+  --focus-x sets a manual crop position; automatic face tracking is not included.
   Review timing, framing, captions and rights before publishing.
 
 LOCAL STUDIO:
