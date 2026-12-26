@@ -4,7 +4,6 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
 
 const PAGE: &str = include_str!("../web/index.html");
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -121,7 +120,7 @@ fn handle_connection(
 
     match (method, path) {
         ("GET", "/") => write_response(
-            &mut reader,
+            reader.get_mut(),
             200,
             "text/html; charset=utf-8",
             PAGE.as_bytes(),
@@ -433,8 +432,17 @@ fn json_escape(value: &str) -> String {
     output
 }
 
-fn write_json<W: Write>(writer: &mut W, status: u16, body: &str) -> io::Result<()> {
-    write_response(writer, status, "application/json; charset=utf-8", body.as_bytes())
+fn write_json(
+    writer: &mut BufReader<TcpStream>,
+    status: u16,
+    body: &str,
+) -> io::Result<()> {
+    write_response(
+        writer.get_mut(),
+        status,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+    )
 }
 
 fn write_response<W: Write>(writer: &mut W, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
