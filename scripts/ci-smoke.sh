@@ -130,6 +130,7 @@ grep -q "RustKlap Studio" "$tmp_dir/studio.html"
 grep -q 'id="uiLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="transcriptLanguage"' "$tmp_dir/studio.html"
 grep -q 'id="sceneAware"' "$tmp_dir/studio.html"
+grep -q 'sequenceCheckbox.checked = !isRevision' "$tmp_dir/studio.html"
 grep -q 'value="sw">Kiswahili' "$tmp_dir/studio.html"
 grep -q 'rustklap-language' "$tmp_dir/studio.html"
 

@@ -599,7 +599,7 @@
         sequenceLabel.className = 'sequence-include';
         const sequenceCheckbox = document.createElement('input');
         sequenceCheckbox.type = 'checkbox';
-        sequenceCheckbox.checked = true;
+        sequenceCheckbox.checked = !isRevision;
         sequenceCheckbox.addEventListener('change', () => {
           const groupCards = Array.from(document.querySelectorAll('.clip'))
             .filter(item => item.dataset.job === result.job);
