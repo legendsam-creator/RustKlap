@@ -254,6 +254,7 @@ fn handle_connection(
 
             match result {
                 Ok(output) if output.status.success() => {
+                    let manifest = read_manifest(&output_dir.join("manifest.csv"));
                     let mut clips = Vec::new();
                     for entry in fs::read_dir(&output_dir)? {
                         let entry = entry?;
@@ -261,8 +262,17 @@ fn handle_connection(
                         if path.extension().and_then(|ext| ext.to_str()) == Some("mp4") {
                             if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
                                 if safe_filename(name) {
+                                    let metadata = manifest
+                                        .get(name)
+                                        .map(|(start, end, score, excerpt)| {
+                                            format!(
+                                                ",\"start_seconds\":{start:.3},\"end_seconds\":{end:.3},\"score\":{score:.2},\"excerpt\":\"{}\"" ,
+                                                json_escape(excerpt)
+                                            )
+                                        })
+                                        .unwrap_or_default();
                                     clips.push(format!(
-                                        "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\"}}",
+                                        "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\"{metadata}}}",
                                         json_escape(name),
                                         job,
                                         name
@@ -273,7 +283,8 @@ fn handle_connection(
                     }
                     clips.sort();
                     let body = format!(
-                        "{{\"ok\":true,\"job\":\"{}\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        "{{\"ok\":true,\"job\":\"{}\",\"manifest_url\":\"/media/{}/manifest.csv\",\"clips\":[{}],\"message\":\"Rendered {} clips\"}}",
+                        job,
                         job,
                         clips.join(","),
                         clips.len()
@@ -306,6 +317,37 @@ fn handle_connection(
     }
 
     Ok(())
+}
+
+
+fn read_manifest(path: &Path) -> HashMap<String, (f64, f64, f64, String)> {
+    let Ok(contents) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut rows = HashMap::new();
+    for line in contents.lines().skip(1) {
+        let mut fields = line.splitn(5, ',');
+        let Some(name) = fields.next() else { continue };
+        let Some(start) = fields.next().and_then(|value| value.parse::<f64>().ok()) else {
+            continue;
+        };
+        let Some(end) = fields.next().and_then(|value| value.parse::<f64>().ok()) else {
+            continue;
+        };
+        let Some(score) = fields.next().and_then(|value| value.parse::<f64>().ok()) else {
+            continue;
+        };
+        let excerpt = fields
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_string();
+        if safe_filename(name) && start.is_finite() && end.is_finite() && score.is_finite() {
+            rows.insert(name.to_string(), (start, end, score, excerpt));
+        }
+    }
+    rows
 }
 
 fn serve_media(
@@ -487,6 +529,23 @@ fn write_response<W: Write>(writer: &mut W, status: u16, content_type: &str, bod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_ranked_clip_metadata_from_manifest() {
+        let path = std::env::temp_dir().join(format!("rustklap-manifest-{}.csv", std::process::id()));
+        fs::write(
+            &path,
+            "clip,start_seconds,end_seconds,score,transcript_excerpt\\nclip_01.mp4,2.000,42.000,18.750,\\"Why this works\\"\\n",
+        )
+        .unwrap();
+        let rows = read_manifest(&path);
+        let _ = fs::remove_file(&path);
+        let row = rows.get("clip_01.mp4").unwrap();
+        assert_eq!(row.0, 2.0);
+        assert_eq!(row.1, 42.0);
+        assert_eq!(row.2, 18.75);
+        assert_eq!(row.3, "Why this works");
+    }
 
     #[test]
     fn decodes_query_parameters_safely() {
