@@ -152,6 +152,38 @@ grep -q '"focus_x":72.0' "$tmp_dir/edit-result.json"
 edited_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-edited-clip.mp4")"
 awk -v duration="$edited_duration" 'BEGIN { if (duration < 5.8 || duration > 6.2) exit 1 }'
 
+# A square clip must not be concatenated with the vertical source clip.
+set +e
+printf 'clip_01.mp4\nclip_01_edit_01.mp4\n' | curl -sS -X POST -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @- \
+  "http://127.0.0.1:18787/api/sequence?job=ci-smoke" \
+  >"$tmp_dir/sequence-mismatch.json"
+mismatch_status=$?
+set -e
+test "$mismatch_status" -eq 0
+grep -q 'Selected clips must use the same output dimensions' "$tmp_dir/sequence-mismatch.json"
+
+# Render a vertical edit with matching dimensions and export the ordered pair.
+curl -fsS -X POST -H "Content-Type: text/plain" \
+  --data-binary @"$tmp_dir/server-data/jobs/ci-smoke/captions_01.srt" \
+  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=0&end_seconds=6&caption_style=clean&aspect_ratio=9%3A16&quality=light&focus_x=50&hook_title=Sequence%20intro" \
+  >"$tmp_dir/edit-vertical-result.json"
+grep -q 'clip_01_edit_02.mp4' "$tmp_dir/edit-vertical-result.json"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-data/jobs/ci-smoke/clip_01_edit_02.mp4")" = "720x1280"
+
+printf 'clip_01.mp4\nclip_01_edit_02.mp4\n' | curl -fsS -X POST -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @- \
+  "http://127.0.0.1:18787/api/sequence?job=ci-smoke" \
+  >"$tmp_dir/sequence-result.json"
+grep -q '"name":"sequence_01.mp4"' "$tmp_dir/sequence-result.json"
+grep -q '"clip_count":2' "$tmp_dir/sequence-result.json"
+curl -fsS "http://127.0.0.1:18787/media/ci-smoke/sequence_01.mp4" -o "$tmp_dir/sequence.mp4"
+test -s "$tmp_dir/sequence.mp4"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/sequence.mp4")" = "720x1280"
+sequence_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/sequence.mp4")"
+awk -v duration="$sequence_duration" 'BEGIN { if (duration < 12.0) exit 1 }'
+
+
 curl -fsS "http://127.0.0.1:18787/api/jobs" >"$tmp_dir/saved-sessions.json"
 grep -q '"job":"ci-smoke"' "$tmp_dir/saved-sessions.json"
 grep -q '"aspect_ratio":"9:16"' "$tmp_dir/saved-sessions.json"
