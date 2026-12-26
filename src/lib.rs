@@ -109,11 +109,45 @@ fn text_score(text: &str, cue_count: usize, duration: f64) -> f64 {
     }
 
     const HOOKS: &[&str] = &[
-        "how", "why", "what", "secret", "mistake", "never", "always", "important",
-        "surprising", "surprise", "because", "problem", "solution", "lesson", "learn",
-        "tip", "trick", "truth", "wrong", "right", "best", "worst", "first", "finally",
-        "instead", "remember", "discover", "imagine", "actually", "danger", "reason",
-        "difference", "three", "five", "step", "steps", "result", "works", "fails",
+        "how",
+        "why",
+        "what",
+        "secret",
+        "mistake",
+        "never",
+        "always",
+        "important",
+        "surprising",
+        "surprise",
+        "because",
+        "problem",
+        "solution",
+        "lesson",
+        "learn",
+        "tip",
+        "trick",
+        "truth",
+        "wrong",
+        "right",
+        "best",
+        "worst",
+        "first",
+        "finally",
+        "instead",
+        "remember",
+        "discover",
+        "imagine",
+        "actually",
+        "danger",
+        "reason",
+        "difference",
+        "three",
+        "five",
+        "step",
+        "steps",
+        "result",
+        "works",
+        "fails",
     ];
 
     let hook_hits = HOOKS.iter().filter(|word| lower.contains(**word)).count() as f64;
@@ -266,9 +300,8 @@ mod tests {
 
     #[test]
     fn parses_srt_cues_and_html_tags() {
-        let cues = parse_srt(
-            "1\n00:00:01,000 --> 00:00:04,000\n<i>Hello</i> world &amp; friends\n",
-        );
+        let cues =
+            parse_srt("1\n00:00:01,000 --> 00:00:04,000\n<i>Hello</i> world &amp; friends\n");
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "Hello world & friends");
         assert!((cues[0].start - 1.0).abs() < 0.001);
