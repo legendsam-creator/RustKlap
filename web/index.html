@@ -41,6 +41,9 @@
     .optional{margin-top:18px}
     .optional input[type=file]{display:block;width:100%;margin-top:8px;font-size:12px;color:#aeb0b7}
     .optional input[type=text]{font-size:12px}
+    select{width:100%;margin-top:7px;padding:11px 12px;background:#0b0d11;border:1px solid #30333a;border-radius:9px;color:#f4f1e9;outline:none}
+    input[type=range]{width:100%;accent-color:#d8b56d;margin-top:12px}
+    .caption-fields{grid-template-columns:1fr 1fr}
     .hint{font-size:11px;color:#777b83;line-height:1.55;margin:7px 0 0}
     .primary{width:100%;border:0;border-radius:10px;padding:14px 16px;margin-top:21px;background:linear-gradient(135deg,#e8c475,#b88a3c);color:#17120a;font-weight:800;letter-spacing:.02em;cursor:pointer}
     .primary:disabled{opacity:.45;cursor:not-allowed}
@@ -89,9 +92,9 @@
         <p class="sub">Upload a source video and configure the clips you want to create.</p>
         <div class="drop" id="dropZone">
           <div class="upload-icon">↑</div>
-          <strong>Drop a video here or browse</strong>
-          <span>MP4, MOV, MKV, WEBM, AVI or M4V · up to 20 GB</span>
-          <input id="videoFile" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,video/x-msvideo,.m4v">
+          <strong>Drop videos here or browse</strong>
+          <span>Select one or more MP4, MOV, MKV, WEBM, AVI or M4V files · up to 20 GB each</span>
+          <input id="videoFile" type="file" multiple accept="video/mp4,video/quicktime,video/x-matroska,video/webm,video/x-msvideo,.m4v">
         </div>
         <div class="fileline"><em id="videoName">No video selected</em><span id="videoSize"></span></div>
         <div class="fields">
@@ -99,6 +102,19 @@
           <label>Minimum length (s)<input id="minSeconds" type="number" min="5" max="180" value="25"></label>
           <label>Maximum length (s)<input id="maxSeconds" type="number" min="5" max="180" value="55"></label>
         </div>
+        <div class="fields caption-fields">
+          <label>Caption theme
+            <select id="captionStyle">
+              <option value="classic">Classic · yellow word highlight</option>
+              <option value="punchy">Punchy · bold emphasis</option>
+              <option value="clean">Clean · subtle highlight</option>
+            </select>
+          </label>
+          <label>Horizontal framing <span id="focusValue" style="color:#e4b75a">50%</span>
+            <input id="focusX" type="range" min="0" max="100" value="50">
+          </label>
+        </div>
+        <p class="hint">Word highlighting is timed from each transcript cue. Horizontal framing is a manual crop control, not automatic face tracking.</p>
         <div class="optional">
           <label for="transcriptFile">Optional transcript (.srt)</label>
           <input id="transcriptFile" type="file" accept=".srt,application/x-subrip,text/plain">
@@ -143,7 +159,7 @@
   </div>
   <script>
     const $ = id => document.getElementById(id);
-    let selectedVideo = null;
+    let selectedVideos = [];
     const setMessage = (text, error=false) => {
       const node = $('message');
       node.textContent = text;
@@ -167,10 +183,18 @@
       }
     }
     $('videoFile').addEventListener('change', event => {
-      selectedVideo = event.target.files[0] || null;
-      $('videoName').textContent = selectedVideo ? selectedVideo.name : 'No video selected';
-      $('videoSize').textContent = selectedVideo ? formatSize(selectedVideo.size) : '';
-      $('processButton').disabled = !selectedVideo;
+      selectedVideos = Array.from(event.target.files || []);
+      const totalBytes = selectedVideos.reduce((sum, file) => sum + file.size, 0);
+      $('videoName').textContent = selectedVideos.length
+        ? selectedVideos.length + ' video(s): ' + selectedVideos.map(file => file.name).join(', ')
+        : 'No video selected';
+      $('videoSize').textContent = selectedVideos.length
+        ? formatSize(totalBytes) + ' total'
+        : '';
+      $('processButton').disabled = selectedVideos.length === 0;
+    });
+    $('focusX').addEventListener('input', event => {
+      $('focusValue').textContent = event.target.value + '%';
     });
     $('dropZone').addEventListener('dragover', event => { event.preventDefault(); $('dropZone').classList.add('drag'); });
     $('dropZone').addEventListener('dragleave', () => $('dropZone').classList.remove('drag'));
@@ -201,7 +225,8 @@
       });
     }
     $('processButton').addEventListener('click', async () => {
-      if (!selectedVideo) return;
+      if (!selectedVideos.length) return;
+      const videos = selectedVideos.slice();
       const count = Math.min(30, Math.max(1, Number($('clipCount').value)||5));
       const minSeconds = Math.min(180, Math.max(5, Number($('minSeconds').value)||25));
       const maxSeconds = Math.min(180, Math.max(minSeconds, Number($('maxSeconds').value)||55));
@@ -213,42 +238,52 @@
       $('progressPercent').textContent = '0%';
       $('results').style.display = 'none';
       $('clips').innerHTML = '';
+      $('clipCountBadge').textContent = '0 clips';
       try {
         const transcript = $('transcriptFile').files[0];
-        if (transcript) {
-          $('progressText').textContent = 'Uploading transcript…';
-          await upload('/api/transcript?job='+encodeURIComponent(job), transcript, 'text/plain');
+        const captionStyle = $('captionStyle').value;
+        const focusX = Number($('focusX').value);
+        let completedFiles = 0;
+        let totalClips = 0;
+        for (const videoFile of videos) {
+          const job = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+'-'+Math.random().toString(16).slice(2)).replaceAll('-','');
+          if (transcript) {
+            $('progressText').textContent = 'Uploading transcript for ' + videoFile.name + '…';
+            await upload('/api/transcript?job='+encodeURIComponent(job), transcript, 'text/plain');
+          }
+          const params = new URLSearchParams({
+            job,
+            filename: videoFile.name,
+            count: String(count),
+            min_seconds: String(minSeconds),
+            max_seconds: String(maxSeconds),
+            caption_style: captionStyle,
+            focus_x: String(focusX),
+            whisper_model: $('whisperModel').value.trim()
+          });
+          $('progressText').textContent = 'Uploading and rendering ' + (completedFiles+1) + '/' + videos.length + ': ' + videoFile.name;
+          const result = await upload('/api/process?'+params.toString(), videoFile, 'application/octet-stream', percent => {
+            const overall = Math.round((completedFiles*100 + percent)/videos.length);
+            $('progressBar').style.width = overall+'%';
+            $('progressPercent').textContent = overall+'%';
+          });
+          totalClips += renderClips(result, videoFile.name);
+          completedFiles += 1;
+          $('progressBar').style.width = Math.round(completedFiles/videos.length*100)+'%';
+          $('progressPercent').textContent = Math.round(completedFiles/videos.length*100)+'%';
         }
-        const params = new URLSearchParams({
-          job,
-          filename: selectedVideo.name,
-          count: String(count),
-          min_seconds: String(minSeconds),
-          max_seconds: String(maxSeconds),
-          whisper_model: $('whisperModel').value.trim()
-        });
-        $('progressText').textContent = 'Uploading video…';
-        await upload('/api/process?'+params.toString(), selectedVideo, 'application/octet-stream', percent => {
-          $('progressBar').style.width = percent+'%';
-          $('progressPercent').textContent = percent+'%';
-        }).then(result => {
-          $('progressBar').style.width = '100%';
-          $('progressPercent').textContent = '100%';
-          $('progressText').textContent = 'Render complete';
-          renderClips(result);
-        });
-        setMessage('Finished. Your source video and uploaded transcript were removed from the temporary input folder.');
+        $('progressText').textContent = 'All renders complete';
+        setMessage('Finished ' + completedFiles + ' video(s) and rendered ' + totalClips + ' clip(s). Source videos and uploaded transcripts were removed from temporary input storage.');
       } catch (error) {
         setMessage(error.message, true);
         $('progressText').textContent = 'Processing stopped';
       } finally {
-        button.disabled = false;
+        button.disabled = selectedVideos.length === 0;
       }
     });
-    function renderClips(result) {
+    function renderClips(result, sourceName) {
       const clips = result.clips || [];
-      $('clipCountBadge').textContent = clips.length+' clips';
-      $('clips').innerHTML = '';
+      let total = 0;
       for (const clip of clips) {
         const card = document.createElement('article');
         card.className = 'clip';
@@ -259,7 +294,7 @@
         const meta = document.createElement('div');
         meta.className = 'clip-meta';
         const title = document.createElement('strong');
-        title.textContent = clip.name;
+        title.textContent = sourceName + ' · ' + clip.name;
         const actions = document.createElement('div');
         actions.className = 'clip-actions';
         const download = document.createElement('a');
@@ -274,8 +309,12 @@
         meta.append(title, actions);
         card.append(video, meta);
         $('clips').append(card);
+        total += 1;
       }
-      $('results').style.display = clips.length ? 'block' : 'none';
+      const currentTotal = $('clips').querySelectorAll('.clip').length;
+      $('clipCountBadge').textContent = currentTotal+' clips';
+      $('results').style.display = currentTotal ? 'block' : 'none';
+      return total;
     }
     refreshHealth();
   </script>
