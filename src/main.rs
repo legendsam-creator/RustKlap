@@ -1011,7 +1011,8 @@ REQUIREMENTS:
 
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
-  --focus-x sets a manual crop position; automatic face tracking is not included.
+  --focus-x sets manual crop; --face-tracking optionally follows the largest detected face.
+  Face tracking is experimental and does not identify the active speaker.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.

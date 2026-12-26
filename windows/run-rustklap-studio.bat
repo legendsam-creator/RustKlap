@@ -9,11 +9,26 @@ if not exist "%APP%" (
   exit /b 1
 )
 set "DATA=%~dp0rustklap-data"
+echo Checking required media tools...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-prerequisites.ps1"
+if errorlevel 1 (
+  echo.
+  echo RustKlap cannot start until FFmpeg and FFprobe are installed and on PATH.
+  pause
+  exit /b 1
+)
 echo Starting RustKlap Studio at http://127.0.0.1:8787
 echo Keep the RustKlap server window open while using the studio.
 start "RustKlap Server" /min "%APP%" serve --port 8787 --data "%DATA%"
-timeout /t 2 /nobreak >nul
+powershell.exe -NoProfile -Command "$ready=$false; for($i=0; $i -lt 30; $i++){try{$h=Invoke-RestMethod -TimeoutSec 1 -Uri 'http://127.0.0.1:8787/api/health'; if($h.ok -and $h.ffmpeg -and $h.ffprobe){$ready=$true; break}}catch{}; Start-Sleep -Milliseconds 500}; if(-not $ready){exit 1}"
+if errorlevel 1 (
+  echo.
+  echo RustKlap did not become ready at http://127.0.0.1:8787.
+  echo Check the minimized RustKlap Server window for an error.
+  pause
+  exit /b 1
+)
 start "" "http://127.0.0.1:8787"
 echo.
-echo RustKlap is running. Close the minimized RustKlap Server window to stop it.
+echo RustKlap is ready. Close the minimized RustKlap Server window to stop it.
 endlocal

@@ -21,7 +21,8 @@ RustKlap Studio — Windows x64
 1. Install FFmpeg for Windows and add ffmpeg.exe and ffprobe.exe to PATH.
    RustKlap uses FFmpeg's subtitles/libass filter for caption rendering.
 2. Extract this folder to a writable location.
-3. Double-click run-rustklap-studio.bat.
+3. Double-click run-rustklap-studio.bat. The launcher checks FFmpeg and FFprobe,
+   starts the local server, and waits for the health endpoint before opening a browser.
 4. The browser studio opens at http://127.0.0.1:8787.
 5. Keep the minimized RustKlap Server window open while editing.
 6. Close that server window to stop the local studio.
