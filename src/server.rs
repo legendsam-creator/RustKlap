@@ -535,9 +535,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rustklap-manifest-{}.csv", std::process::id()));
         fs::write(
             &path,
-            "clip,start_seconds,end_seconds,score,transcript_excerpt\\nclip_01.mp4,2.000,42.000,18.750,\\"Why this works\\"\\n",
-        )
-        .unwrap();
+            r#"clip,start_seconds,end_seconds,score,transcript_excerpt
+clip_01.mp4,2.000,42.000,18.750,"Why this works"
+"#,
+        )        .unwrap();
         let rows = read_manifest(&path);
         let _ = fs::remove_file(&path);
         let row = rows.get("clip_01.mp4").unwrap();
