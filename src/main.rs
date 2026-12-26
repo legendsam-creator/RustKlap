@@ -600,8 +600,8 @@ fn render_clip(
     let duration = candidate.end - candidate.start;
 
     let result = if keep_editable {
-        // Keep a clean vertical intermediate for transcript/cut edits in the
-        // browser studio. The uploaded source itself is still deleted by the server.
+        // Keep a clean, uncropped source segment for reframing and transcript
+        // edits in the browser studio. The uploaded full source is still deleted.
         let base_name = format!("base_{index:02}.mp4");
         let base_result = Command::new("ffmpeg")
             .current_dir(output)
@@ -612,7 +612,7 @@ fn render_clip(
             .arg("-t")
             .arg(format!("{duration:.3}"))
             .arg("-vf")
-            .arg(&crop_filter)
+            .arg("setsar=1")
             .args([
                 "-r",
                 "30",
@@ -641,12 +641,13 @@ fn render_clip(
             .into());
         }
 
+        let final_filter = format!("{crop_filter},{subtitle_filter}");
         Command::new("ffmpeg")
             .current_dir(output)
             .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
             .arg(&base_name)
             .arg("-vf")
-            .arg(&subtitle_filter)
+            .arg(&final_filter)
             .args([
                 "-r",
                 "30",

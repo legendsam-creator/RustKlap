@@ -86,6 +86,8 @@
     .clip-editor summary{cursor:pointer;color:#e4c579;font-size:11px;font-weight:700}
     .clip-editor p{color:#858a94;font-size:10px;line-height:1.5;margin:8px 0}
     .clip-editor-fields{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:9px 0}
+    .clip-editor .clip-focus{grid-column:1/-1}
+    .clip-editor .clip-focus input{accent-color:#d8b56d}
     .clip-editor label{font-size:10px}
     .clip-editor input,.clip-editor select{width:100%;box-sizing:border-box;margin-top:5px;padding:8px;background:#0b0d11;border:1px solid #30333a;border-radius:7px;color:#f4f1e9}
     .clip-editor textarea{width:100%;box-sizing:border-box;min-height:150px;resize:vertical;margin-top:7px;padding:10px;background:#0b0d11;border:1px solid #30333a;border-radius:8px;color:#e7e4dc;font:10px/1.55 ui-monospace,monospace}
@@ -470,6 +472,43 @@
         outInput.value = clipDuration.toFixed(3);
         outLabel.append(outInput);
         editorFields.append(inLabel, outLabel);
+        const aspectLabel = document.createElement('label');
+        aspectLabel.textContent = 'Output layout';
+        const aspectSelect = document.createElement('select');
+        [['9:16','Portrait · 9:16'],['1:1','Square · 1:1'],['4:5','Feed · 4:5'],['16:9','Landscape · 16:9']].forEach(([value,label]) => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label;
+          aspectSelect.append(option);
+        });
+        aspectSelect.value = result.aspect_ratio || $('aspectRatio').value;
+        aspectLabel.append(aspectSelect);
+        const qualityLabel = document.createElement('label');
+        qualityLabel.textContent = 'Render profile';
+        const qualitySelect = document.createElement('select');
+        [['light','Light · 720p class'],['standard','Standard · 1080p class']].forEach(([value,label]) => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label;
+          qualitySelect.append(option);
+        });
+        qualitySelect.value = $('quality').value;
+        qualityLabel.append(qualitySelect);
+        editorFields.append(aspectLabel, qualityLabel);
+        const focusLabel = document.createElement('label');
+        focusLabel.className = 'clip-focus';
+        focusLabel.textContent = 'Horizontal subject focus';
+        const focusInput = document.createElement('input');
+        focusInput.type = 'range';
+        focusInput.min = '0';
+        focusInput.max = '100';
+        focusInput.step = '1';
+        focusInput.value = $('focusX').value;
+        const focusValue = document.createElement('span');
+        focusValue.textContent = ' ' + focusInput.value + '%';
+        focusInput.addEventListener('input', () => { focusValue.textContent = ' ' + focusInput.value + '%'; });
+        focusLabel.append(focusInput, focusValue);
+        editorFields.append(focusLabel);
         const styleLabel = document.createElement('label');
         styleLabel.textContent = 'Caption theme';
         const styleSelect = document.createElement('select');
@@ -529,7 +568,10 @@
               clip: clip.name,
               start_seconds: String(inPoint),
               end_seconds: String(outPoint),
-              caption_style: styleSelect.value
+              caption_style: styleSelect.value,
+              aspect_ratio: aspectSelect.value,
+              quality: qualitySelect.value,
+              focus_x: focusInput.value
             });
             const response = await fetch('/api/edit?' + params.toString(), {
               method: 'POST',
@@ -538,6 +580,7 @@
             });
             const payload = await response.json().catch(() => ({error:'Invalid response from local editor'}));
             if (!response.ok) throw new Error(payload.details || payload.error || 'Clip edit failed');
+            video.style.aspectRatio = ({'9:16':'9 / 16','1:1':'1 / 1','4:5':'4 / 5','16:9':'16 / 9'})[payload.aspect_ratio] || '9 / 16';
             video.src = payload.url + '?v=' + Date.now();
             video.load();
             download.href = payload.url;
@@ -545,7 +588,8 @@
             caption.href = payload.srt_url;
             caption.download = payload.srt_url.split('/').pop();
             editStatus.textContent = 'Created ' + payload.name + ' · ' +
-              Number(payload.duration_seconds).toFixed(1) + ' seconds. The original clip remains unchanged.';
+              Number(payload.duration_seconds).toFixed(1) + ' seconds · ' + payload.aspect_ratio +
+              ' layout at ' + payload.focus_x + '% focus. The original clip remains unchanged.';
           } catch (error) {
             editStatus.textContent = error.message;
           } finally {

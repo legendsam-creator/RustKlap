@@ -125,7 +125,7 @@ test -s "$tmp_dir/server-data/jobs/ci-smoke/base_01.mp4"
 
 curl -fsS -X POST -H "Content-Type: text/plain" \
   --data-binary @"$tmp_dir/server-data/jobs/ci-smoke/captions_01.srt" \
-  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=1&end_seconds=7&caption_style=clean" \
+  "http://127.0.0.1:18787/api/edit?job=ci-smoke&clip=clip_01.mp4&start_seconds=1&end_seconds=7&caption_style=clean&aspect_ratio=1%3A1&quality=light&focus_x=72" \
   >"$tmp_dir/edit-result.json"
 grep -q "clip_01_edit_01.mp4" "$tmp_dir/edit-result.json"
 grep -q '"duration_seconds":6.000' "$tmp_dir/edit-result.json"
@@ -134,7 +134,9 @@ test -s "$tmp_dir/server-data/jobs/ci-smoke/captions_01_edit_01.ass"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/clip_01_edit_01.mp4" \
   -o "$tmp_dir/server-edited-clip.mp4"
 test -s "$tmp_dir/server-edited-clip.mp4"
-test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-edited-clip.mp4")" = "720x1280"
+test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/server-edited-clip.mp4")" = "720x720"
+grep -q '"aspect_ratio":"1:1"' "$tmp_dir/edit-result.json"
+grep -q '"focus_x":72.0' "$tmp_dir/edit-result.json"
 edited_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/server-edited-clip.mp4")"
 awk -v duration="$edited_duration" 'BEGIN { if (duration < 5.8 || duration > 6.2) exit 1 }'
 

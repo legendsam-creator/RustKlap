@@ -450,6 +450,20 @@ fn handle_connection(
                 write_json(&mut reader, 400, "{\"error\":\"Caption style must be classic, punchy or clean\"}")?;
                 return Ok(());
             }
+            let aspect_ratio = params
+                .get("aspect_ratio")
+                .map(String::as_str)
+                .unwrap_or("9:16");
+            if !matches!(aspect_ratio, "9:16" | "1:1" | "4:5" | "16:9") {
+                write_json(&mut reader, 400, "{\"error\":\"Aspect ratio must be 9:16, 1:1, 4:5 or 16:9\"}")?;
+                return Ok(());
+            }
+            let quality = params.get("quality").map(String::as_str).unwrap_or("light");
+            if !matches!(quality, "light" | "standard") {
+                write_json(&mut reader, 400, "{\"error\":\"Quality must be light or standard\"}")?;
+                return Ok(());
+            }
+            let focus_x = query_float(&params, "focus_x", 50.0, 0.0, 100.0);
 
             let output_dir = data_dir.join("jobs").join(job);
             let base_path = output_dir.join(format!("base_{index:02}.mp4"));
@@ -502,16 +516,18 @@ fn handle_connection(
             let duration = trim_end - trim_start;
             let sliced_srt = rustklap::slice_srt(&cues, trim_start, trim_end);
             let edited_cues = rustklap::parse_srt(&sliced_srt);
-            let (width, height) = match probe_dimensions(&base_path) {
-                Ok(dimensions) => dimensions,
-                Err(error) => {
-                    write_json(&mut reader, 500, &format!(
-                        "{{\"error\":\"Could not inspect editable clip dimensions\",\"details\":\"{}\"}}",
-                        json_escape(&error.to_string())
-                    ))?;
-                    return Ok(());
-                }
-            };
+            if let Err(error) = probe_dimensions(&base_path) {
+                write_json(&mut reader, 500, &format!(
+                    "{{\"error\":\"Could not inspect editable clip dimensions\",\"details\":\"{}\"}}",
+                    json_escape(&error.to_string())
+                ))?;
+                return Ok(());
+            }
+            let (width, height) = super::output_dimensions(quality, aspect_ratio);
+            let crop_filter = format!(
+                "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:x='(iw-ow)*{:.2}/100':y='(ih-oh)/2',setsar=1",
+                focus_x
+            );
 
             let mut revision = 1usize;
             let (clip_output_name, srt_name, ass_name, temp_name) = loop {
@@ -534,7 +550,7 @@ fn handle_connection(
             let ass = super::build_ass(&edited_cues, 0.0, duration, caption_style, width, height);
             fs::write(output_dir.join(&srt_name), &sliced_srt)?;
             fs::write(output_dir.join(&ass_name), ass)?;
-            let subtitle_filter = format!("subtitles={ass_name}");
+            let render_filter = format!("{crop_filter},subtitles={ass_name}");
             let temp_path = output_dir.join(&temp_name);
             let render = Command::new("ffmpeg")
                 .current_dir(&output_dir)
@@ -545,7 +561,7 @@ fn handle_connection(
                 .arg("-t")
                 .arg(format!("{duration:.3}"))
                 .arg("-vf")
-                .arg(subtitle_filter)
+                .arg(&render_filter)
                 .args([
                     "-r",
                     "30",
@@ -581,12 +597,13 @@ fn handle_connection(
                         return Ok(());
                     }
                     let response = format!(
-                        "{{\"ok\":true,\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"srt_url\":\"/media/{}/{}\",\"start_seconds\":{trim_start:.3},\"end_seconds\":{trim_end:.3},\"duration_seconds\":{duration:.3}}}",
+                        "{{\"ok\":true,\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"srt_url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"focus_x\":{focus_x:.1},\"start_seconds\":{trim_start:.3},\"end_seconds\":{trim_end:.3},\"duration_seconds\":{duration:.3}}}",
                         clip_output_name,
                         job,
                         clip_output_name,
                         job,
-                        srt_name
+                        srt_name,
+                        aspect_ratio
                     );
                     write_json(&mut reader, 200, &response)?;
                 }
