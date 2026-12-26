@@ -862,7 +862,7 @@ fn handle_connection(
                     .arg(&temporary_name)
                     .output()
             } else {
-                let concat_list = names.iter().map(|name| format!("file '{name}'\\n")).collect::<String>();
+                let concat_list = names.iter().map(|name| format!("file '{name}'\n")).collect::<String>();
                 fs::write(output_dir.join(&list_name), concat_list)?;
                 Command::new("ffmpeg")
                     .current_dir(&output_dir)
