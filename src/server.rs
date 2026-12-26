@@ -1224,7 +1224,7 @@ fn build_crossfade_filter(
     let mut active_video = "v0".to_string();
     let mut active_audio = "a0".to_string();
     let mut elapsed = durations[0];
-    for index in 1..durations.len() {
+    for (index, duration) in durations.iter().enumerate().skip(1) {
         let offset = elapsed - CROSSFADE_SECONDS;
         let next_video = format!("vx{index}");
         filters.push(format!(
@@ -1239,7 +1239,7 @@ fn build_crossfade_filter(
             ));
             active_audio = next_audio;
         }
-        elapsed += durations[index] - CROSSFADE_SECONDS;
+        elapsed += *duration - CROSSFADE_SECONDS;
     }
 
     Ok((
