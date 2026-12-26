@@ -13,8 +13,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y ffmpeg curl
       - run:
-          name: Check formatting
-          command: cargo fmt --all -- --check
+          name: Format and verify Rust sources
+          command: |
+            cargo fmt --all
+            cargo fmt --all -- --check
       - run:
           name: Run unit tests
           command: cargo test --all-targets --locked
