@@ -898,7 +898,7 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
             let Some(name) = file_path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if clip_index_from_name(name).is_none() || !safe_filename(name) {
+            if !valid_rendered_clip_filename(name) {
                 continue;
             }
             clip_files.push(name.to_string());
@@ -911,25 +911,31 @@ fn saved_jobs_json(data_dir: &Path) -> io::Result<String> {
         let mut clips = Vec::new();
         let mut aspect_ratio = "9:16";
         for name in clip_files {
+            let is_revision = clip_revision_from_name(&name).is_some();
+            let clip_index = clip_index_from_name(&name)
+                .or_else(|| clip_revision_from_name(&name).map(|(index, _)| index));
+            let (width, height) = probe_dimensions(&path.join(&name)).unwrap_or((720, 1280));
+            let clip_ratio = infer_aspect_ratio(width, height);
             if clips.is_empty() {
-                if let Ok((width, height)) = probe_dimensions(&path.join(&name)) {
-                    aspect_ratio = infer_aspect_ratio(width, height);
-                }
+                aspect_ratio = clip_ratio;
             }
             let metadata = manifest
                 .get(&name)
                 .map(|(start, end, score, excerpt)| {
                     format!(
-                        ",\"start_seconds\":{start:.3},\"end_seconds\":{end:.3},\"score\":{score:.2},\"excerpt\":\"{}\"", 
+                        ",\"start_seconds\":{start:.3},\"end_seconds\":{end:.3},\"score\":{score:.2},\"excerpt\":\"{}\"",
                         json_escape(excerpt)
                     )
                 })
                 .unwrap_or_default();
             clips.push(format!(
-                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\"{metadata}}}",
+                "{{\"name\":\"{}\",\"url\":\"/media/{}/{}\",\"aspect_ratio\":\"{}\",\"clip_index\":{},\"is_revision\":{}{metadata}}}",
                 json_escape(&name),
                 json_escape(&job),
-                json_escape(&name)
+                json_escape(&name),
+                clip_ratio,
+                clip_index.unwrap_or(0),
+                is_revision
             ));
         }
         let manifest_url = if path.join("manifest.csv").is_file() {
@@ -985,29 +991,28 @@ fn clip_index_from_name(value: &str) -> Option<usize> {
     (1..=30).contains(&index).then_some(index)
 }
 
-fn valid_rendered_clip_filename(value: &str) -> bool {
+fn clip_revision_from_name(value: &str) -> Option<(usize, usize)> {
     if !safe_filename(value) {
-        return false;
+        return None;
     }
-    let Some(stem) = value.strip_suffix(".mp4") else {
-        return false;
-    };
+    let stem = value.strip_suffix(".mp4")?;
     let parts: Vec<&str> = stem.split('_').collect();
-    let valid_index = |value: &str| {
-        value.len() == 2
-            && value.bytes().all(|byte| byte.is_ascii_digit())
-            && value.parse::<usize>().is_ok_and(|index| (1..=30).contains(&index))
+    let ["clip", index, "edit", revision] = parts.as_slice() else {
+        return None;
     };
-    match parts.as_slice() {
-        ["clip", index] => valid_index(index),
-        ["clip", index, "edit", revision] => {
-            valid_index(index)
-                && !revision.is_empty()
-                && revision.bytes().all(|byte| byte.is_ascii_digit())
-                && revision.parse::<usize>().is_ok_and(|number| (1..=999).contains(&number))
-        }
-        _ => false,
+    if index.len() != 2 || !index.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
+    let clip_index = index.parse::<usize>().ok()?;
+    let revision_number = revision.parse::<usize>().ok()?;
+    if !(1..=30).contains(&clip_index) || !(1..=999).contains(&revision_number) {
+        return None;
+    }
+    Some((clip_index, revision_number))
+}
+
+fn valid_rendered_clip_filename(value: &str) -> bool {
+    clip_index_from_name(value).is_some() || clip_revision_from_name(value).is_some()
 }
 
 fn probe_has_audio(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
