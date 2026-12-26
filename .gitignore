@@ -1,0 +1,6 @@
+/target/
+/rustklap-output/
+*.mp4
+*.wav
+*.srt
+!tests/fixtures/*.srt
