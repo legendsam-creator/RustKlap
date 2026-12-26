@@ -225,11 +225,16 @@ sequence_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 
 awk -v duration="$sequence_duration" 'BEGIN { if (duration < 12.0) exit 1 }'
 
 # Crossfade export re-encodes video and audio with a 0.5-second overlap.
-curl -fsS -X POST -H "Content-Type: text/plain; charset=utf-8" \
+crossfade_http_code="$(curl -sS -o "$tmp_dir/crossfade-result.json" -w '%{http_code}' -X POST -H "Content-Type: text/plain; charset=utf-8" \
   --data-binary @- \
   "http://127.0.0.1:18787/api/sequence?job=ci-smoke&transition=crossfade" \
   <<<"clip_01.mp4
-clip_01_edit_02.mp4" >"$tmp_dir/crossfade-result.json"
+clip_01_edit_02.mp4" || true)"
+if [[ "$crossfade_http_code" != "200" ]]; then
+  echo "Crossfade request failed with HTTP $crossfade_http_code:"
+  cat "$tmp_dir/crossfade-result.json"
+  exit 1
+fi
 grep -q '"name":"sequence_02.mp4"' "$tmp_dir/crossfade-result.json"
 curl -fsS "http://127.0.0.1:18787/media/ci-smoke/sequence_02.mp4" -o "$tmp_dir/crossfade.mp4"
 test -s "$tmp_dir/crossfade.mp4"
@@ -242,7 +247,12 @@ awk -v duration="$crossfade_duration" 'BEGIN { if (duration < 15.2 || duration >
 
 
 # Split a rendered clip into two persistent parts at five seconds.
-curl -fsS -X POST "http://127.0.0.1:18787/api/split?job=ci-smoke&clip=clip_01.mp4&split_seconds=5" >"$tmp_dir/split-result.json"
+split_http_code="$(curl -sS -o "$tmp_dir/split-result.json" -w '%{http_code}' -X POST "http://127.0.0.1:18787/api/split?job=ci-smoke&clip=clip_01.mp4&split_seconds=5" || true)"
+if [[ "$split_http_code" != "200" ]]; then
+  echo "Split request failed with HTTP $split_http_code:"
+  cat "$tmp_dir/split-result.json"
+  exit 1
+fi
 grep -q 'clip_01_split_001_part_01.mp4' "$tmp_dir/split-result.json"
 grep -q 'clip_01_split_001_part_02.mp4' "$tmp_dir/split-result.json"
 for part in 01 02; do
