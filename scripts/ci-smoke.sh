@@ -148,7 +148,7 @@ for style in pop typewriter; do
   grep -Fq 'fanya' "$tmp_dir/sw-$style-output/captions_01.ass"
 done
 grep -Fq 'fscx125' "$tmp_dir/sw-pop-output/captions_01.ass"
-grep -Fq '{\\k' "$tmp_dir/sw-typewriter-output/captions_01.ass"
+grep -Fq '{\k' "$tmp_dir/sw-typewriter-output/captions_01.ass"
 
 
 ./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
