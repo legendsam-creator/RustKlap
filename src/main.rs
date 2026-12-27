@@ -631,6 +631,7 @@ fn bundled_whisper_cli() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("whisper-cli"))
 }
 
+#[cfg(feature = "native-diarization")]
 fn packaged_diarization_model_dir_for(executable: &Path) -> Option<PathBuf> {
     let directory = executable.parent()?.join("models").join("diarization");
     let segmentation = directory.join("model.int8.onnx");
@@ -638,6 +639,7 @@ fn packaged_diarization_model_dir_for(executable: &Path) -> Option<PathBuf> {
     (segmentation.is_file() && embedding.is_file()).then_some(directory)
 }
 
+#[cfg(feature = "native-diarization")]
 fn default_diarization_model_dir() -> Option<PathBuf> {
     if let Some(directory) = env::var_os("RUSTKLAP_DIARIZATION_MODEL_DIR").map(PathBuf::from) {
         return Some(directory);
