@@ -82,6 +82,10 @@ jobs:
             & $rustup -y --default-host x86_64-pc-windows-msvc --default-toolchain stable --profile minimal
             if ($LASTEXITCODE -ne 0) { throw "rustup installation failed" }
             $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+            git config --global --unset-all url."ssh://git@github.com/".insteadOf 2>$null
+            git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+            git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+            $env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"
             cargo generate-lockfile
             if ($LASTEXITCODE -ne 0) { throw "Cargo lockfile generation failed" }
             $vswhere = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Microsoft Visual Studio\Installer\vswhere.exe"

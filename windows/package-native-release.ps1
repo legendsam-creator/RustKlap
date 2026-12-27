@@ -130,8 +130,8 @@ foreach ($required in @(
 )) {
     if (-not (Test-Path (Join-Path $stage $required) -PathType Leaf)) { throw "Missing release asset: $required" }
 }
-$header = [System.IO.File]::ReadAllBytes((Join-Path $stage "RustKlap.exe"))[0..1]
-if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) { throw "RustKlap.exe is not a Windows PE executable" }
+$exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $stage "RustKlap.exe"))
+if ($exeBytes[0] -ne 0x4D -or $exeBytes[1] -ne 0x5A) { throw "RustKlap.exe is not a Windows PE executable" }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $package -CompressionLevel Optimal -Force
 if (-not (Test-Path $package -PathType Leaf)) { throw "Release ZIP was not created" }
 Write-Host "Created $package ($([math]::Round((Get-Item $package).Length / 1MB, 1)) MiB)"
