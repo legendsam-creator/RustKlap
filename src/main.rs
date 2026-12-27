@@ -33,6 +33,7 @@ struct Options {
     face_tracking: bool,
     scene_aware: bool,
     diarization: Option<PathBuf>,
+    diarization_engine: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -168,10 +169,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let speaker_segments = options.diarization.as_deref()
-        .map(|path| load_diarization(path, duration))
-        .transpose()?
-        .unwrap_or_default();
+    let engine = options.diarization_engine.clone().or_else(|| env::var_os("RUSTKLAP_DIARIZATION_ENGINE").map(PathBuf::from));
+    let speaker_segments = if let Some(path) = options.diarization.as_deref() { load_diarization(path, duration)? }
+    else if let Some(engine_path) = engine.as_deref() {
+        let generated = output.join("diarization.generated.json");
+        run_diarization_engine(engine_path, &input, &generated, &output)?;
+        load_diarization(&generated, duration)?
+    } else { Vec::new() };
     if !speaker_segments.is_empty() {
         let speakers = speaker_segments.iter().map(|segment| segment.speaker.as_str())
             .collect::<std::collections::HashSet<_>>().len();
@@ -417,6 +421,25 @@ fn load_diarization(path: &Path, media_duration: f64) -> Result<Vec<SpeakerSegme
     parse_diarization_json(&input, media_duration)
 }
 
+/// Optional user-installed adapter; no ML runtime or model weights are linked into RustKlap.
+/// Contract: ENGINE --input VIDEO --output JSON --format rustklap-json
+fn run_diarization_engine(engine: &Path, input: &Path, output_json: &Path, log_dir: &Path) -> Result<(), Box<dyn Error>> {
+    if !engine.is_file() { return Err(format!("Diarization engine executable was not found: {}", engine.display()).into()); }
+    let timeout_seconds = env::var("RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1800).clamp(30, 7200);
+    let log_path = log_dir.join("diarization-engine.log");
+    let log = File::create(&log_path)?;
+    let mut child = Command::new(engine).arg("--input").arg(input).arg("--output").arg(output_json).arg("--format").arg("rustklap-json").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(log)).spawn()?;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() { return Err(format!("Diarization engine exited with {status}; see {}", log_path.display()).into()); }
+            if !output_json.is_file() || fs::metadata(output_json)?.len() == 0 { return Err(format!("Diarization engine produced no JSON output; see {}", log_path.display()).into()); }
+            return Ok(());
+        }
+        if started.elapsed() >= std::time::Duration::from_secs(timeout_seconds) { let _ = child.kill(); let _ = child.wait(); return Err(format!("Diarization engine exceeded {timeout_seconds}s timeout; see {}", log_path.display()).into()); }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
 fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> {
     let mut active = segments.iter()
         .filter(|segment| segment.start <= timestamp && timestamp < segment.end)
@@ -454,6 +477,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         face_tracking: false,
         scene_aware: false,
         diarization: None,
+        diarization_engine: None,
     };
 
     let mut index = 1;
@@ -493,11 +517,13 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--hook-title" => options.hook_title = value.split_whitespace().collect::<Vec<_>>().join(" "),
             "--feedback-file" => options.feedback_file = Some(PathBuf::from(value)),
             "--diarization" => options.diarization = Some(PathBuf::from(value)),
+            "--diarization-engine" => options.diarization_engine = Some(PathBuf::from(value)),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
     }
 
+    if options.diarization.is_some() && options.diarization_engine.is_some() { return Err("Use either --diarization or --diarization-engine, not both.".into()); }
     if options.count == 0 || options.count > 30 {
         return Err("--count must be between 1 and 30".into());
     }
@@ -509,7 +535,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     {
         return Err("Use --min-seconds >= 5 and --max-seconds between min-seconds and 180".into());
     }
-    if !matches!(options.caption_style.as_str(), "classic" | "punchy" | "clean") {
+    if !matches!(options.caption_style.as_str(), "classic" | "punchy" | "clean" | "pop" | "typewriter") {
         return Err("--caption-style must be classic, punchy, or clean".into());
     }
     if !options.focus_x.is_finite() || !(0.0..=100.0).contains(&options.focus_x) {
@@ -1226,6 +1252,8 @@ fn build_ass(
     let (base_font, outline, shadow, margin) = match caption_style {
         "punchy" => (62u32, 5u32, 2u32, 180u32),
         "clean" => (46u32, 2u32, 0u32, 160u32),
+        "pop" => (62u32, 5u32, 2u32, 180u32),
+        "typewriter" => (54u32, 4u32, 1u32, 180u32),
         _ => (54u32, 4u32, 1u32, 180u32),
     };
     let font = (base_font as f64 * scale).round() as u32;
@@ -1278,7 +1306,9 @@ fn build_ass(
                 ((weights[index] * total_cs / total_weight).max(1)).min(remaining)
             };
             assigned += duration;
-            karaoke.push_str(&format!("{{\\kf{duration}}}{}", ass_escape(word)));
+            let tag = if caption_style == "typewriter" { "k" } else { "kf" };
+            let pop = if caption_style == "pop" { "{\\t(0,90,\\fscx125\\fscy125)\\t(90,180,\\fscx100\\fscy100)}" } else { "" };
+            karaoke.push_str(&format!("{pop}{{\\{tag}{duration}}}{}", ass_escape(word)));
             if index + 1 < words.len() {
                 karaoke.push(' ');
             }
@@ -1332,7 +1362,7 @@ OPTIONS:
   --count <n>                 Number of clips (default: 5, max: 30)
   --min-seconds <n>           Minimum clip length (default: 25)
   --max-seconds <n>           Maximum clip length (default: 55, max: 180)
-  --caption-style <name>      classic, punchy or clean word-highlighting captions
+  --caption-style <name>      classic, punchy, clean, pop or typewriter captions
   --focus-x <0-100>           Manual horizontal crop focus (default: 50)
   --quality <name>            light (720p, default) or standard (1080p)
   --aspect-ratio <ratio>       9:16, 1:1, 4:5 or 16:9 (default: 9:16)
@@ -1340,6 +1370,7 @@ OPTIONS:
   --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
   --diarization <file.json>     Use timestamped speaker segments to guide face matching
+  --diarization-engine <exe>    Run an optional installed engine to generate segments
   --speaker-aware              Estimate the visible active speaker from SRT timing + mouth motion (experimental)
   --face-tracking              Alias for --speaker-aware (legacy flag)
   --scene-aware                Scan at 2 fps and snap nearby clip edges to scene cuts
