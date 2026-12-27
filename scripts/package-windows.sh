@@ -8,14 +8,18 @@ package="$root/dist/RustKlap-windows-x64.zip"
 ffmpeg_archive="ffmpeg-n9.1-63-g97bfcd7fe3-win64-lgpl-shared-9.1.zip"
 ffmpeg_url="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/$ffmpeg_archive"
 ffmpeg_sha256="c87b9288b5b292f679f3da9ee9a2db9a32fada9166c6f491326b463c5e375494"
+whisper_archive="whisper-bin-x64.zip"
+whisper_url="https://github.com/ggml-org/whisper.cpp/releases/download/b5907/$whisper_archive"
+whisper_sha256="ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
 
 test -s "$target"
-rm -rf "$stage" "$package" "$root/dist/ffmpeg-download"
-mkdir -p "$stage" "$root/dist/ffmpeg-download"
+rm -rf "$stage" "$package" "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
+mkdir -p "$stage" "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
 
 cp "$target" "$stage/RustKlap.exe"
 cp "$root/windows/run-rustklap-studio.bat" "$stage/"
 cp "$root/windows/check-prerequisites.ps1" "$stage/"
+cp "$root/windows/setup-speech-model.ps1" "$stage/"
 cp "$root/LICENSE" "$stage/"
 
 archive_path="$root/dist/ffmpeg-download/$ffmpeg_archive"
@@ -37,13 +41,11 @@ test -s "$ffmpeg_bin/ffprobe.exe"
 cp "$ffmpeg_bin/ffmpeg.exe" "$stage/ffmpeg.exe"
 cp "$ffmpeg_bin/ffprobe.exe" "$stage/ffprobe.exe"
 find "$ffmpeg_bin" -maxdepth 1 -type f -iname '*.dll' -exec cp {} "$stage/" \;
-# CircleCI runs on Linux: verify PE binaries and their DLL payload without executing Windows code.
 file "$stage/ffmpeg.exe" | grep -Fq "PE32+"
 file "$stage/ffprobe.exe" | grep -Fq "PE32+"
 dll_count="$(find "$stage" -maxdepth 1 -type f -iname '*.dll' | wc -l)"
 test "$dll_count" -gt 0
 echo "Windows FFmpeg package contains two PE32+ executables and $dll_count DLLs."
-echo "Native Windows execution and filter/encoder smoke tests remain part of release acceptance."
 
 mkdir -p "$stage/FFmpeg-Licenses"
 find "$(dirname "$ffmpeg_path")/.." -maxdepth 3 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'README*' \) -exec cp -n {} "$stage/FFmpeg-Licenses/" \; || true
@@ -62,31 +64,34 @@ include GPL-only libx264; RustKlap detects the available encoder and falls back
 to the native MPEG-4 encoder when an H.264 encoder is unavailable.
 TXT
 
-cat > "$stage/README-WINDOWS.txt" <<'TXT'
-RustKlap Studio — Windows x64
-
-1. Extract this folder to a writable location. FFmpeg and FFprobe are bundled,
-   together with their required DLLs; the launcher uses this local copy first.
-2. Double-click run-rustklap-studio.bat. The launcher checks FFmpeg and FFprobe,
-   starts the local server, and waits for the health endpoint before opening a browser.
-3. The browser studio opens at http://127.0.0.1:8787.
-4. Keep the minimized RustKlap Server window open while editing.
-5. Close that server window to stop the local studio.
-
-The application processes videos locally. It does not upload them to a cloud service.
-Temporary source video and transcript uploads are removed after each render. Finished
-clips are stored in the rustklap-data folder beside the executable.
-
-Whisper transcription is optional. Install whisper.cpp separately and enter the
-local model file path in the studio, or provide an SRT transcript. English is the
-default; Kiswahili needs a multilingual model (not an English-only model).
-
-RustKlap currently provides English and Kiswahili-first UI/transcription selection,
-transcript-based clip ranking, karaoke captions, optional opening title overlays,
-per-clip transcript/trim/reframe edits, clip splitting, clip ordering and local
-sequence export. Ranking is heuristic, face tracking is experimental and does not
-detect the active speaker. Other languages and social publishing are not included.
-See FFmpeg-Licenses for bundled third-party notices and licence information.
+# Bundle a pinned, CPU-only whisper.cpp runtime. The model weights are downloaded
+# separately on first launch so the base ZIP remains smaller.
+whisper_path="$root/dist/whisper-download/$whisper_archive"
+curl -fL --retry 3 --retry-delay 2 "$whisper_url" -o "$whisper_path"
+printf '%s  %s\n' "$whisper_sha256" "$whisper_path" | sha256sum -c -
+whisper_extract="$root/dist/whisper-download/extracted"
+mkdir -p "$whisper_extract" "$stage/speech-runtime" "$stage/Whisper-Licenses"
+unzip -q "$whisper_path" -d "$whisper_extract"
+whisper_cli="$(find "$whisper_extract" -type f -iname 'whisper-cli.exe' -print -quit)"
+if [[ -z "$whisper_cli" ]]; then
+  echo "The pinned whisper.cpp archive does not contain whisper-cli.exe."
+  find "$whisper_extract" -maxdepth 4 -type f | sed -n "1,80p"
+  exit 1
+fi
+whisper_bin="$(dirname "$whisper_cli")"
+cp "$whisper_cli" "$stage/speech-runtime/whisper-cli.exe"
+find "$whisper_bin" -maxdepth 1 -type f -iname '*.dll' -exec cp {} "$stage/speech-runtime/" \;
+file "$stage/speech-runtime/whisper-cli.exe" | grep -Fq "PE32+"
+curl -fL --retry 3 -o "$stage/Whisper-Licenses/LICENSE" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/LICENSE"
+cat > "$stage/Whisper-Licenses/WHISPER-RUNTIME-NOTICE.txt" <<TXT
+Bundled CPU runtime: whisper.cpp
+Pinned upstream build: b5907
+Archive: $whisper_archive
+Archive SHA-256: $whisper_sha256
+Source: https://github.com/ggml-org/whisper.cpp/tree/b5907
+The model weights are not bundled. setup-speech-model.ps1 downloads the
+multilingual tiny model from the upstream ggerganov/whisper.cpp model repository
+and verifies its pinned SHA-256 before installing it.
 TXT
 
 for dll in libgcc_s_seh-1.dll libwinpthread-1.dll; do
@@ -96,10 +101,37 @@ for dll in libgcc_s_seh-1.dll libwinpthread-1.dll; do
   fi
 done
 
+cat > "$stage/README-WINDOWS.txt" <<'TXT'
+RustKlap Studio — Windows x64
+
+1. Extract this folder to a writable location.
+2. Double-click run-rustklap-studio.bat.
+3. On first launch, choose Yes to download the multilingual tiny speech model
+   (about 78 MB). The bundled whisper.cpp CPU runtime needs no separate install.
+   The model is SHA-256 verified and stored in the models folder. Choose No to
+   skip transcription and use an SRT file instead.
+4. The launcher starts RustKlap and opens http://127.0.0.1:8787.
+5. Keep the minimized RustKlap Server window open while editing.
+6. Close that server window to stop the local studio.
+
+FFmpeg, FFprobe and the whisper.cpp CPU runtime are bundled. The speech model is
+downloaded on first use; English and Kiswahili use the same multilingual model.
+All processing is local. Source videos and uploaded transcripts are removed from
+temporary input storage after each render. Finished clips are stored in
+rustklap-data beside the executable.
+
+The model is the small Whisper multilingual tiny model. Larger models can improve
+recognition but need more memory and are not recommended for low-memory PCs.
+Speaker diarization remains an optional external adapter; visual speaker framing
+is experimental. See FFmpeg-Licenses and Whisper-Licenses for notices.
+TXT
+
 (
   cd "$root/dist"
   zip -qr "$(basename "$package")" windows-x64
 )
 test -s "$package"
-rm -rf "$root/dist/ffmpeg-download"
+test -s "$stage/speech-runtime/whisper-cli.exe"
+test -s "$stage/setup-speech-model.ps1"
+rm -rf "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
 echo "Created $package"
