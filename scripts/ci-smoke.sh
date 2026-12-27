@@ -79,6 +79,19 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --out "$tmp_dir/square-output"
 test -s "$tmp_dir/square-output/clip_01.mp4"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/square-output/clip_01.mp4")" = "720x720"
+
+# Exercise both animated ASS caption presets through real FFmpeg/libass rendering.
+for style in pop typewriter; do
+  ./target/release/rustklap "$tmp_dir/source.mp4" \
+    --transcript "$tmp_dir/source.srt" \
+    --count 1 --min-seconds 10 --max-seconds 12 \
+    --caption-style "$style" --quality light \
+    --out "$tmp_dir/$style-output"
+  test -s "$tmp_dir/$style-output/clip_01.mp4"
+  ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/$style-output/clip_01.mp4" >/dev/null
+done
+grep -Fq 'fscx125' "$tmp_dir/pop-output/captions_01.ass"
+grep -Fq '{\\k' "$tmp_dir/typewriter-output/captions_01.ass"
 cat > "$tmp_dir/feedback.tsv" <<'FEEDBACK'
 good-one	good	solar battery energy
 good-two	good	solar battery design
