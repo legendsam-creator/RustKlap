@@ -345,6 +345,13 @@ fn handle_connection(
                 .map(|value| value == "true")
                 .unwrap_or(false);
             let diarization_engine = params.get("diarization_engine").map(String::as_str).unwrap_or("").trim();
+            let diarization_auto = params.get("diarization_auto").map(|value| value == "true").unwrap_or(false);
+            if diarization_auto && !diarization_engine.is_empty() {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\\"error\\":\\"Choose built-in diarization or the external adapter, not both\\"}")?;
+                return Ok(());
+            }
             if diarization_engine.chars().count() > 1024 {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
@@ -419,7 +426,9 @@ fn handle_connection(
             if face_tracking {
                 command.arg("--face-tracking");
             }
-            if !diarization_engine.is_empty() {
+            if diarization_auto {
+                command.arg("--diarization-auto");
+            } else if !diarization_engine.is_empty() {
                 command.arg("--diarization-engine").arg(diarization_engine);
             }
             if scene_aware {

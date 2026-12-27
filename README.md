@@ -18,7 +18,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
-- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 2 fps and compares lower-face motion with upper-face motion. It can use subtitle timing or a supplied audio diarization JSON timeline to associate timestamped speaker labels with visible face tracks; it smooths crop movement and falls back to the dominant persistent face when confidence is weak. The audio diarization timeline is supplied by an external local diarization engine; RustKlap does not yet infer voice identities itself.
+- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 2 fps and compares lower-face motion with upper-face motion. It can use subtitle timing or a supplied audio diarization JSON timeline to associate timestamped speaker labels with visible face tracks; it smooths crop movement and falls back to the dominant persistent face when confidence is weak. The native Windows build can generate audio speaker timestamps with its bundled CPU diarization model; an external adapter remains available as an advanced fallback.
 - CSV clip manifest with timestamps, score and transcript excerpt.
 - Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, split a rendered clip into two saved parts with separate, time-adjusted SRT captions, split saved edits or split parts again, and render MP4 revisions from clean intermediates.
 - Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
@@ -29,7 +29,7 @@ All media processing is local. The Rust application uses the small pure-Rust `rs
 
 ## Current limitations
 
-This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, source-specific vocabulary, English/Kiswahili signals and local feedback. A low-cost FFmpeg silence scan adds a bounded audio-activity signal; background music and sound effects can still influence it, so it is not semantic audio understanding. The ranker remains an explainable heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion. Optional audio diarization JSON can supply timestamped speaker labels for cross-modal face matching, but RustKlap does not yet include a voice-embedding diarization model. It does not recognize a person across unrelated recordings, and real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
+This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, source-specific vocabulary, English/Kiswahili signals and local feedback. A low-cost FFmpeg silence scan adds a bounded audio-activity signal; background music and sound effects can still influence it, so it is not semantic audio understanding. The ranker remains an explainable heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion. The native-diarization build can infer timestamped speaker labels using bundled pyannote segmentation and 3D-Speaker embeddings; real multi-person footage is still required to validate accuracy. It does not recognize a person across unrelated recordings, and real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
 
 ## Language support
 
@@ -58,17 +58,17 @@ RustKlap can consume timestamped speaker segments from a local diarization tool 
 }
 ```
 
-Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file; it does not run a diarization model by default. An optional external engine can generate the same file format without adding ML libraries or model weights to the RustKlap package.
+Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
 
 ## Optional external diarization engine
 
-Install a diarization engine separately and pass its executable path with --diarization-engine (or set RUSTKLAP_DIARIZATION_ENGINE). RustKlap invokes it without a shell:
+For builds without the native diarization feature, an optional external engine can still be supplied with --diarization-engine (or RUSTKLAP_DIARIZATION_ENGINE). RustKlap invokes it without a shell:
 
 ```sh
 ENGINE --input video.mp4 --output diarization.generated.json --format rustklap-json
 ```
 
-The engine must write UTF-8 JSON using the segments schema shown above. RustKlap validates timestamps and speaker labels before use. The process has a 30-minute default timeout, configurable with RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS (bounded to 30 seconds–2 hours); stderr is saved to diarization-engine.log. Supply either --diarization or --diarization-engine, not both. No ML runtime, Python environment, model weights or external engine is included in the lightweight installation. The browser studio exposes an optional executable-path field for this adapter.
+The engine must write UTF-8 JSON using the segments schema shown above. RustKlap validates timestamps and speaker labels before use. The process has a 30-minute default timeout, configurable with RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS (bounded to 30 seconds–2 hours); stderr is saved to diarization-engine.log. Supply either --diarization or --diarization-engine, not both. The native Windows package bundles the inference runtime and its model weights; no Python environment or separate engine installation is required. The browser studio exposes the built-in diarization option and retains the executable-path field for advanced adapters.
 
 ## Requirements
 

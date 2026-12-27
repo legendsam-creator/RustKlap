@@ -12,6 +12,8 @@ use serde::Deserialize;
 
 mod media;
 mod server;
+#[cfg(feature = "native-diarization")]
+mod native_diarization;
 
 struct Options {
     input: PathBuf,
@@ -34,6 +36,7 @@ struct Options {
     scene_aware: bool,
     diarization: Option<PathBuf>,
     diarization_engine: Option<PathBuf>,
+    diarization_auto: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -171,12 +174,29 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     let engine = options.diarization_engine.clone().or_else(|| env::var_os("RUSTKLAP_DIARIZATION_ENGINE").map(PathBuf::from));
-    let speaker_segments = if let Some(path) = options.diarization.as_deref() { load_diarization(path, duration)? }
-    else if let Some(engine_path) = engine.as_deref() {
+    let speaker_segments = if let Some(path) = options.diarization.as_deref() {
+        load_diarization(path, duration)?
+    } else if let Some(engine_path) = engine.as_deref() {
         let generated = output.join("diarization.generated.json");
         run_diarization_engine(engine_path, &input, &generated, &output)?;
         load_diarization(&generated, duration)?
-    } else { Vec::new() };
+    } else if options.diarization_auto {
+        #[cfg(feature = "native-diarization")]
+        {
+            let generated = output.join("diarization.generated.json");
+            let model_dir = default_diarization_model_dir().ok_or(
+                "Bundled diarization models are missing. Re-extract the complete Windows release package.",
+            )?;
+            native_diarization::run(&input, &output.join("diarization-audio.wav"), &generated, &model_dir)?;
+            load_diarization(&generated, duration)?
+        }
+        #[cfg(not(feature = "native-diarization"))]
+        {
+            return Err("--diarization-auto is unavailable in this build; use the native-diarization feature.".into());
+        }
+    } else {
+        Vec::new()
+    };
     if !speaker_segments.is_empty() {
         let speakers = speaker_segments.iter().map(|segment| segment.speaker.as_str())
             .collect::<std::collections::HashSet<_>>().len();
@@ -480,6 +500,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         scene_aware: false,
         diarization: None,
         diarization_engine: None,
+        diarization_auto: false,
     };
 
     let mut index = 1;
@@ -497,6 +518,11 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         }
         if flag == "--scene-aware" {
             options.scene_aware = true;
+            index += 1;
+            continue;
+        }
+        if flag == "--diarization-auto" {
+            options.diarization_auto = true;
             index += 1;
             continue;
         }
@@ -525,7 +551,12 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         index += 2;
     }
 
-    if options.diarization.is_some() && options.diarization_engine.is_some() { return Err("Use either --diarization or --diarization-engine, not both.".into()); }
+    let diarization_modes = usize::from(options.diarization.is_some())
+        + usize::from(options.diarization_engine.is_some())
+        + usize::from(options.diarization_auto);
+    if diarization_modes > 1 {
+        return Err("Use only one of --diarization, --diarization-engine, or --diarization-auto.".into());
+    }
     if options.count == 0 || options.count > 30 {
         return Err("--count must be between 1 and 30".into());
     }
@@ -592,6 +623,26 @@ fn bundled_whisper_cli() -> PathBuf {
         .ok()
         .and_then(|path| packaged_whisper_cli_for(&path, executable_name))
         .unwrap_or_else(|| PathBuf::from("whisper-cli"))
+}
+
+fn packaged_diarization_model_dir_for(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?.join("models").join("diarization");
+    let segmentation = directory.join("model.int8.onnx");
+    let embedding = directory.join("3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx");
+    (segmentation.is_file() && embedding.is_file()).then_some(directory)
+}
+
+fn default_diarization_model_dir() -> Option<PathBuf> {
+    if let Some(directory) = env::var_os("RUSTKLAP_DIARIZATION_MODEL_DIR").map(PathBuf::from) {
+        return Some(directory);
+    }
+    let executable = env::current_exe().ok()?;
+    packaged_diarization_model_dir_for(&executable).or_else(|| {
+        let directory = PathBuf::from("models").join("diarization");
+        let segmentation = directory.join("model.int8.onnx");
+        let embedding = directory.join("3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx");
+        (segmentation.is_file() && embedding.is_file()).then_some(directory)
+    })
 }
 
 fn default_whisper_model() -> Option<PathBuf> {
@@ -1404,7 +1455,7 @@ OPTIONS:
   --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
   --diarization <file.json>     Use timestamped speaker segments to guide face matching
-  --diarization-engine <exe>    Run an optional installed engine to generate segments
+  --diarization-auto            Run the bundled CPU speaker diarization model (native builds)
   --speaker-aware              Estimate the visible active speaker from SRT timing + mouth motion (experimental)
   --face-tracking              Alias for --speaker-aware (legacy flag)
   --scene-aware                Scan at 2 fps and snap nearby clip edges to scene cuts
@@ -1423,8 +1474,8 @@ NOTES:
   --focus-x sets manual crop; --speaker-aware follows likely speaking faces when confidence is high.
   --diarization accepts {{"segments":[{{"start":0.0,"end":2.5,"speaker":"speaker_0"}}]}}; labels must come from an audio diarization engine.
   Speaker framing matches supplied audio speaker timestamps to visible mouth motion; it does not generate voice identities itself.
-  --diarization-engine runs a separately installed executable with --input VIDEO --output JSON --format rustklap-json.
-  RUSTKLAP_DIARIZATION_ENGINE sets its default path; RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS defaults to 1800.
+  --diarization-auto runs the bundled CPU speaker diarization model when native-diarization is enabled.
+  --diarization-engine remains available as an advanced external adapter fallback.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
@@ -1659,6 +1710,18 @@ mod caption_tests {
         assert!(ranked[0].score > ranked[1].score);
         assert!((ranked[0].score - 20.0).abs() <= 3.0);
         assert!((ranked[1].score - 20.0).abs() <= 3.0);
+    }
+
+    #[test]
+    fn native_diarization_option_is_parsed_and_exclusive() {
+        let enabled = parse_args(&["video.mp4".to_string(), "--diarization-auto".to_string()]).unwrap();
+        assert!(enabled.diarization_auto);
+        assert!(parse_args(&[
+            "video.mp4".to_string(),
+            "--diarization-auto".to_string(),
+            "--diarization".to_string(),
+            "segments.json".to_string(),
+        ]).is_err());
     }
 
     #[test]

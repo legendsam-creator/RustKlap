@@ -16,8 +16,10 @@ panic = "abort"
 [features]
 default = ["face-tracking"]
 face-tracking = ["dep:rs-face"]
+native-diarization = ["dep:sherpa-onnx"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sherpa-onnx = { version = "2.0.4", optional = true }
 rs-face = { git = "https://github.com/hamr-hub/rs-face", rev = "c372fa5843d88fea66a0d96ec39e62107b5cbe3d", default-features = false, features = ["detector-haar"], optional = true }
