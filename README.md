@@ -14,7 +14,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
 - Local feedback ranker: mark clips useful or not useful; after at least two examples of each, a small keyword model adjusts future selections. Feedback stores sorted, normalized keywords only, not transcript sentences.
 - FFmpeg MP4 rendering in 9:16, 1:1, 4:5 or 16:9 layouts, with lightweight and standard resolution profiles.
-- Word-by-word karaoke-style subtitle emphasis in five themes: classic, punchy, clean, pop (animated scale bounce) and typewriter (progressive word reveal). English and Kiswahili Unicode captions are rendered from supplied or transcribed SRT cues.
+- Word-by-word karaoke-style subtitle emphasis in five themes: classic, punchy, clean, pop (animated scale bounce) and typewriter (stepwise word emphasis). English and Kiswahili Unicode captions are rendered from supplied or transcribed SRT cues.
 - Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
