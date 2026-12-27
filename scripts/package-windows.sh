@@ -101,7 +101,7 @@ TXT
 mkdir -p "$stage/models"
 model_path="$stage/models/ggml-tiny.bin"
 curl -fL --retry 3 --retry-delay 2 "$model_url" -o "$model_path"
-printf '%s  %s\\n' "$model_sha256" "$model_path" | sha256sum -c -
+printf '%s  %s\n' "$model_sha256" "$model_path" | sha256sum -c -
 test -s "$model_path"
 
 cat > "$stage/Whisper-Licenses/MODEL-WEIGHTS-NOTICE.txt" <<TXT
