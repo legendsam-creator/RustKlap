@@ -75,10 +75,14 @@ jobs:
       - checkout
       - run:
           name: Install Rust MSVC toolchain and build native diarization
+          no_output_timeout: 30m
           command: |
             $ErrorActionPreference = "Stop"
             $rustup = Join-Path $env:TEMP "rustup-init.exe"
-            Invoke-WebRequest -Uri "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe" -OutFile $rustup
+            Write-Host "Downloading Rust MSVC installer..."
+            & curl.exe -fL --retry 3 --retry-delay 2 --progress-bar --output $rustup "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Rustup installer download failed" }
+            Write-Host "Installing Rust MSVC toolchain..."
             & $rustup -y --default-host x86_64-pc-windows-msvc --default-toolchain stable --profile minimal
             if ($LASTEXITCODE -ne 0) { throw "rustup installation failed" }
             $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
@@ -86,6 +90,7 @@ jobs:
             git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
             git config --global --add url."https://github.com/".insteadOf "git@github.com:"
             $env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"
+            Write-Host "Resolving Rust dependencies..."
             cargo generate-lockfile
             if ($LASTEXITCODE -ne 0) { throw "Cargo lockfile generation failed" }
             $vswhere = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -94,6 +99,7 @@ jobs:
             if (-not $vsPath) { throw "Visual Studio 2022 installation was not found" }
             $devCmd = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
             if (-not (Test-Path $devCmd)) { throw "Visual Studio developer command environment was not found" }
+            Write-Host "Building and testing native Windows MSVC executable..."
             $build = '"' + $devCmd + '" -arch=amd64 -host_arch=amd64 && set RUSTFLAGS=-C target-feature=+crt-static && cargo build --release --locked --features native-diarization && cargo test --all-targets --locked --features native-diarization'
             cmd.exe /c $build
             if ($LASTEXITCODE -ne 0) { throw "Native Windows MSVC build or tests failed" }
