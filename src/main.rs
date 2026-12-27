@@ -1390,6 +1390,8 @@ NOTES:
   --focus-x sets manual crop; --speaker-aware follows likely speaking faces when confidence is high.
   --diarization accepts {{"segments":[{{"start":0.0,"end":2.5,"speaker":"speaker_0"}}]}}; labels must come from an audio diarization engine.
   Speaker framing matches supplied audio speaker timestamps to visible mouth motion; it does not generate voice identities itself.
+  --diarization-engine runs a separately installed executable with --input VIDEO --output JSON --format rustklap-json.
+  RUSTKLAP_DIARIZATION_ENGINE sets its default path; RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS defaults to 1800.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
@@ -1573,6 +1575,16 @@ mod caption_tests {
             "fr".to_string(),
         ]);
         assert!(unsupported.is_err());
+    }
+
+    #[test]
+    fn animated_caption_presets_generate_distinct_ass_effects() {
+        let cues = vec![Cue { start: 0.0, end: 2.0, text: "Hello habari dunia".into() }];
+        let pop = build_ass(&cues, 0.0, 2.0, "pop", 720, 1280, "");
+        let typewriter = build_ass(&cues, 0.0, 2.0, "typewriter", 720, 1280, "");
+        assert!(pop.contains("fscx125") && pop.contains("fscy125"));
+        assert!(typewriter.contains("\\k"));
+        assert!(pop.contains("habari") && typewriter.contains("dunia"));
     }
 
     #[test]
