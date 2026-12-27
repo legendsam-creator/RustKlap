@@ -104,6 +104,18 @@ curl -fL --retry 3 --retry-delay 2 "$model_url" -o "$model_path"
 printf '%s  %s\\n' "$model_sha256" "$model_path" | sha256sum -c -
 test -s "$model_path"
 
+cat > "$stage/Whisper-Licenses/MODEL-WEIGHTS-NOTICE.txt" <<TXT
+Model: Whisper multilingual tiny (ggml-tiny.bin)
+Source: https://huggingface.co/ggerganov/whisper.cpp
+Model file SHA-256: $model_sha256
+The model is distributed under the MIT license as published by the
+upstream whisper.cpp model repository. The upstream license text is included
+in LICENSE in this folder; the source repository and model card are linked
+above. Model weights are bundled unmodified.
+TXT
+curl -fL --retry 3 -o "$stage/Whisper-Licenses/MODEL-LICENSE" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/LICENSE"
+test -s "$stage/Whisper-Licenses/MODEL-LICENSE"
+
 for dll in libgcc_s_seh-1.dll libwinpthread-1.dll; do
   dll_path="$(x86_64-w64-mingw32-gcc -print-file-name="$dll" 2>/dev/null || true)"
   if [[ -n "$dll_path" && "$dll_path" != "$dll" && -f "$dll_path" && ! -e "$stage/$dll" ]]; then

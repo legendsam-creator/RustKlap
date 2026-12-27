@@ -40,7 +40,12 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 - Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.
 - Other interface and transcription languages are deliberately deferred until the English/Kiswahili experience is complete and validated.
 
-## Windows first-run setup\n\nExtract the release ZIP and double-click `run-rustklap-studio.bat`. FFmpeg, FFprobe and the CPU whisper.cpp runtime are bundled. On first launch, choose **Yes** to download the multilingual tiny model (approximately 78 MB); its SHA-256 is checked before the file is installed. Choose **No** to skip speech recognition and upload an SRT transcript instead. The model is optional and remains on the computer. Larger models are not installed automatically because they require more memory. The packaged RustKlap.exe also discovers speech-runtime/whisper-cli.exe and models/ggml-tiny.bin automatically, so CLI transcription does not require a manual --whisper-model argument.\n\nThe Windows speech runtime is built from the pinned upstream `whisper.cpp` b5907 CPU release; third-party license notices are in `Whisper-Licenses`. Model weights are from the MIT-licensed `ggerganov/whisper.cpp` repository.\n\n## Audio diarization input (experimental)
+## Windows portable setup
+
+Extract the release ZIP and double-click `run-rustklap-studio.bat`. FFmpeg, FFprobe, the CPU whisper.cpp runtime, and the multilingual tiny speech model are already included. No first-run model download, separate installer, Python environment, or PATH configuration is required. The packaged RustKlap.exe discovers `speech-runtime/whisper-cli.exe` and `models/ggml-tiny.bin` automatically.
+
+The runtime is built from the pinned upstream `whisper.cpp` b5907 CPU release. The model is fetched and SHA-256 verified during CI packaging. Third-party license and model notices are included in `Whisper-Licenses`.
+
 
 RustKlap can consume timestamped speaker segments from a local diarization tool and align them with visible face tracks. Provide `--diarization speakers.json` together with `--speaker-aware`. The JSON format is:
 
