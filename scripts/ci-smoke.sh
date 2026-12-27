@@ -56,8 +56,10 @@ cargo run --release --locked -- "$tmp_dir/source.mp4" \
   --prompt "surprising result" \
   --hook-title "The big reveal" \
   --scene-aware \
-  --out "$tmp_dir/cli-output"
+  --speaker-aware \
+  --out "$tmp_dir/cli-output" >"$tmp_dir/speaker-aware-cli.log" 2>&1
 
+grep -q '\[speaker-framing\]' "$tmp_dir/speaker-aware-cli.log"
 clip="$tmp_dir/cli-output/clip_01.mp4"
 test -s "$clip"
 test -s "$tmp_dir/cli-output/captions_01.srt"

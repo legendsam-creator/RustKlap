@@ -767,12 +767,10 @@ fn face_tracking_crop_expression(
                     .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
                 let stable_previous = previous_face
                     .filter(|face| best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.22);
-                let speaker = stable_previous.or_else(|| {
-                    if clearly_dominant {
-                        Some(best)
-                    } else {
-                        None
-                    }
+                let speaker = stable_previous.or(if clearly_dominant {
+                    Some(best)
+                } else {
+                    None
                 });
 
                 if let Some(speaker) = speaker {
