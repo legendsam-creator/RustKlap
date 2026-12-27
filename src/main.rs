@@ -651,8 +651,8 @@ fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Resu
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    if runtime_check.is_err() {
-        return Err(format!("Whisper runtime was not found at {} or on PATH.", whisper_cli.display()).into());
+    if !matches!(runtime_check, Ok(status) if status.success()) {
+        return Err(format!("Whisper runtime was not found or could not run at {} or on PATH.", whisper_cli.display()).into());
     }
 
     let wav_path = output.join("rustklap-audio-16k.wav");
