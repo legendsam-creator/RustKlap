@@ -479,6 +479,83 @@ fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> 
     Some(first)
 }
 
+#[derive(Default)]
+struct SpeakerFaceAssignment {
+    face_id: Option<u32>,
+    pending_face_id: Option<u32>,
+    pending_votes: usize,
+}
+
+// A speaker label is associated with a visual track only after repeated,
+// clearly dominant mouth-motion evidence. Track changes also require three
+// consecutive observations, preventing one noisy frame from swapping identity.
+fn stable_speaker_face_id(
+    assignments: &mut std::collections::HashMap<String, SpeakerFaceAssignment>,
+    speaker: &str,
+    candidates: &[(u32, f64)],
+    min_motion: f64,
+) -> Option<u32> {
+    let mut ranked = candidates
+        .iter()
+        .copied()
+        .filter(|(_, score)| score.is_finite() && *score >= min_motion)
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| {
+        right.1.partial_cmp(&left.1).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let (best_id, best_score) = *ranked.first()?;
+    let clearly_dominant = ranked
+        .get(1)
+        .map(|(_, second)| best_score >= second * 1.18 + 0.5)
+        .unwrap_or(true);
+
+    let assignment = assignments.entry(speaker.to_string()).or_default();
+    if !clearly_dominant {
+        assignment.pending_face_id = None;
+        assignment.pending_votes = 0;
+        return assignment.face_id.filter(|current| {
+            ranked.iter().any(|(id, score)| *id == *current && *score >= min_motion * 0.7)
+        });
+    }
+
+    if assignment.face_id == Some(best_id) {
+        assignment.pending_face_id = None;
+        assignment.pending_votes = 0;
+        return Some(best_id);
+    }
+
+    if let Some(current) = assignment.face_id {
+        let current_score = ranked
+            .iter()
+            .find(|(id, _)| *id == current)
+            .map(|(_, score)| *score)
+            .unwrap_or(0.0);
+        if current_score >= best_score * 0.70 {
+            assignment.pending_face_id = None;
+            assignment.pending_votes = 0;
+            return Some(current);
+        }
+    }
+
+    if assignment.pending_face_id == Some(best_id) {
+        assignment.pending_votes += 1;
+    } else {
+        assignment.pending_face_id = Some(best_id);
+        assignment.pending_votes = 1;
+    }
+
+    if assignment.pending_votes >= 3 {
+        assignment.face_id = Some(best_id);
+        assignment.pending_face_id = None;
+        assignment.pending_votes = 0;
+        return Some(best_id);
+    }
+
+    assignment.face_id.filter(|current| {
+        ranked.iter().any(|(id, score)| *id == *current && *score >= min_motion * 0.7)
+    })
+}
+
 fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     let input = args.first().ok_or("Missing input video path")?;
     if input.starts_with('-') {
@@ -952,7 +1029,7 @@ fn face_tracking_crop_expression(
     let mut previous_speaker: Option<u32> = None;
     let mut confident_speaker_samples = 0usize;
     let mut speaker_switches = 0usize;
-    let mut speaker_face_assignments: HashMap<String, u32> = HashMap::new();
+    let mut speaker_face_assignments: HashMap<String, SpeakerFaceAssignment> = HashMap::new();
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
         let mut frame_file = File::open(frame_path)?;
@@ -1043,16 +1120,17 @@ fn face_tracking_crop_expression(
                     .map(|second| best.mouth_motion >= second * 1.18 + 0.5)
                     .unwrap_or(true);
                 let speaker = if let Some(label) = diarized_speaker {
-                    let mapped_face = speaker_face_assignments.get(label)
-                        .and_then(|id| by_motion.iter().find(|face| face.id == *id).copied());
-                    let stable_mapping = mapped_face.filter(|face| {
-                        best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.30
-                    });
-                    let selected = stable_mapping.or(if clearly_dominant { Some(best) } else { None });
-                    if let Some(face) = selected {
-                        speaker_face_assignments.insert(label.to_string(), face.id);
-                    }
-                    selected
+                    let motion_scores = by_motion
+                        .iter()
+                        .map(|face| (face.id, face.mouth_motion))
+                        .collect::<Vec<_>>();
+                    stable_speaker_face_id(
+                        &mut speaker_face_assignments,
+                        label,
+                        &motion_scores,
+                        MIN_MOUTH_MOTION,
+                    )
+                    .and_then(|id| by_motion.iter().find(|face| face.id == id).copied())
                 } else {
                     let previous_face = previous_speaker
                         .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
@@ -1553,6 +1631,41 @@ mod caption_tests {
         ]).unwrap();
         assert!(current.face_tracking);
         assert!(legacy.face_tracking);
+    }
+
+    #[test]
+    fn speaker_face_mapping_requires_repeated_dominant_evidence() {
+        let mut assignments = std::collections::HashMap::new();
+        let candidates = [(11, 12.0), (22, 3.0)];
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), None);
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), None);
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), Some(11));
+    }
+
+    #[test]
+    fn speaker_face_mapping_does_not_switch_on_a_single_noisy_frame() {
+        let mut assignments = std::collections::HashMap::new();
+        let original = [(11, 12.0), (22, 3.0)];
+        for _ in 0..3 {
+            stable_speaker_face_id(&mut assignments, "speaker_0", &original, 2.8);
+        }
+        let changed = [(22, 14.0), (11, 1.0)];
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &changed, 2.8), None);
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &changed, 2.8), None);
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &changed, 2.8), Some(22));
+    }
+
+    #[test]
+    fn speaker_face_mappings_are_independent_per_diarized_speaker() {
+        let mut assignments = std::collections::HashMap::new();
+        let face_a = [(11, 12.0), (22, 3.0)];
+        let face_b = [(22, 12.0), (11, 3.0)];
+        for _ in 0..3 {
+            stable_speaker_face_id(&mut assignments, "speaker_0", &face_a, 2.8);
+            stable_speaker_face_id(&mut assignments, "speaker_1", &face_b, 2.8);
+        }
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &face_a, 2.8), Some(11));
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_1", &face_b, 2.8), Some(22));
     }
 
     #[test]
