@@ -105,6 +105,15 @@ jobs:
             $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
             & .\windows\package-native-release.ps1
             if ($LASTEXITCODE -ne 0) { throw "Windows release packaging failed" }
+      - run:
+          name: Test diarization on real English and Kiswahili recordings
+          no_output_timeout: 30m
+          command: |
+            $ErrorActionPreference = "Stop"
+            $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + (Join-Path (Get-Location) "dist\windows-x64") + ";" + $env:Path
+            $env:RUSTKLAP_DIARIZATION_MODEL_DIR = Join-Path (Get-Location) "dist\windows-x64\models\diarization"
+            & .\scripts\ci-diarization-smoke.ps1
+            if ($LASTEXITCODE -ne 0) { throw "Real-recording diarization smoke tests failed" }
       - store_artifacts:
           path: dist/RustKlap-windows-x64-native.zip
           destination: RustKlap-windows-x64-native.zip

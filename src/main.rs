@@ -71,6 +71,9 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("diarize") {
+        return run_diarize_command(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("serve") {
         return server::serve(&args[1..]);
     }
@@ -468,6 +471,48 @@ fn run_diarization_engine(engine: &Path, input: &Path, output_json: &Path, log_d
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
+#[cfg(feature = "native-diarization")]
+fn run_diarize_command(args: &[String]) -> Result<(), Box<dyn Error>> {
+    let input = args.first().ok_or("Usage: rustklap diarize INPUT_AUDIO [--out OUTPUT.json]")?;
+    let mut output = PathBuf::from("diarization.generated.json");
+    let mut index = 1;
+    while index < args.len() {
+        if args[index] != "--out" {
+            return Err(format!("Unknown diarize option: {}", args[index]).into());
+        }
+        let value = args.get(index + 1).ok_or("--out requires a path")?;
+        output = PathBuf::from(value);
+        index += 2;
+    }
+    if !Path::new(input).is_file() {
+        return Err(format!("Input audio does not exist: {input}").into());
+    }
+    if let Some(parent) = output.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let model_dir = default_diarization_model_dir()
+        .ok_or("Bundled diarization models were not found. Set RUSTKLAP_DIARIZATION_MODEL_DIR.")?;
+    let temporary_wav = output.with_extension("audio.wav");
+    native_diarization::run(Path::new(input), &temporary_wav, &output, &model_dir)?;
+    let document: DiarizationDocument = serde_json::from_slice(&fs::read(&output)?)?;
+    let speaker_count = document.segments.iter()
+        .map(|segment| segment.speaker.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    println!(
+        "Diarization complete: {} segments, {} speakers. Output: {}",
+        document.segments.len(),
+        speaker_count,
+        output.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(feature = "native-diarization"))]
+fn run_diarize_command(_args: &[String]) -> Result<(), Box<dyn Error>> {
+    Err("The diarize subcommand requires a build with --features native-diarization.".into())
+}
+
 fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> {
     let mut active = segments.iter()
         .filter(|segment| segment.start <= timestamp && timestamp < segment.end)

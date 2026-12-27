@@ -60,6 +60,16 @@ RustKlap can consume timestamped speaker segments from a local diarization tool 
 
 Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
 
+## Native audio-only diarization
+
+Native Windows builds also expose a direct audio-only command for evaluation and batch workflows:
+
+```powershell
+rustklap diarize "meeting.mp3" --out "speakers.json"
+```
+
+It uses the same bundled CPU models as the studio and writes the standard speaker-timestamp JSON format. Set RUSTKLAP_DIARIZATION_MODEL_DIR only when the model folder is outside the packaged executable directory.
+
 ## Optional external diarization engine
 
 For builds without the native diarization feature, an optional external engine can still be supplied with --diarization-engine (or RUSTKLAP_DIARIZATION_ENGINE). RustKlap invokes it without a shell:
