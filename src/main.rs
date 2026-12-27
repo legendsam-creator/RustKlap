@@ -576,19 +576,27 @@ fn check_binary(binary: &str) -> Result<(), Box<dyn Error>> {
     }
 }
 
+fn packaged_whisper_cli_for(executable: &Path, executable_name: &str) -> Option<PathBuf> {
+    let candidate = executable.parent()?.join("speech-runtime").join(executable_name);
+    candidate.is_file().then_some(candidate)
+}
+
+fn packaged_whisper_model_for(executable: &Path) -> Option<PathBuf> {
+    let candidate = executable.parent()?.join("models").join("ggml-tiny.bin");
+    candidate.is_file().then_some(candidate)
+}
+
 fn bundled_whisper_cli() -> PathBuf {
     let executable_name = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
     env::current_exe()
         .ok()
-        .and_then(|path| path.parent().map(|parent| parent.join("speech-runtime").join(executable_name)))
-        .filter(|path| path.is_file())
+        .and_then(|path| packaged_whisper_cli_for(&path, executable_name))
         .unwrap_or_else(|| PathBuf::from("whisper-cli"))
 }
 
 fn default_whisper_model() -> Option<PathBuf> {
     let executable = env::current_exe().ok()?;
-    let model = executable.parent()?.join("models").join("ggml-tiny.bin");
-    model.is_file().then_some(model)
+    packaged_whisper_model_for(&executable)
 }
 
 fn check_dependencies() -> Result<(), Box<dyn Error>> {
@@ -1651,6 +1659,30 @@ mod caption_tests {
         assert!(ranked[0].score > ranked[1].score);
         assert!((ranked[0].score - 20.0).abs() <= 3.0);
         assert!((ranked[1].score - 20.0).abs() <= 3.0);
+    }
+
+    #[test]
+    fn packaged_speech_assets_are_discovered_beside_the_executable() {
+        let root = env::temp_dir().join(format!("rustklap-speech-assets-{}", std::process::id()));
+        let runtime = root.join("speech-runtime");
+        let models = root.join("models");
+        fs::create_dir_all(&runtime).unwrap();
+        fs::create_dir_all(&models).unwrap();
+        let executable = root.join("RustKlap.exe");
+        let whisper = runtime.join("whisper-cli.exe");
+        let model = models.join("ggml-tiny.bin");
+        fs::write(&executable, b"test executable").unwrap();
+        fs::write(&whisper, b"test runtime").unwrap();
+        fs::write(&model, b"test model").unwrap();
+
+        assert_eq!(packaged_whisper_cli_for(&executable, "whisper-cli.exe"), Some(whisper.clone()));
+        assert_eq!(packaged_whisper_model_for(&executable), Some(model.clone()));
+
+        fs::remove_file(&whisper).unwrap();
+        fs::remove_file(&model).unwrap();
+        assert_eq!(packaged_whisper_cli_for(&executable, "whisper-cli.exe"), None);
+        assert_eq!(packaged_whisper_model_for(&executable), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
 }
