@@ -380,7 +380,7 @@ fn score_highlight_window(
         gaps.push(gap);
     }
     let largest_gap = gaps.iter().copied().fold(0.0_f64, f64::max);
-    let continuity_score = speech_coverage * 3.5 - (largest_gap - 1.4).max(0.0).min(4.0) * 0.75;
+    let continuity_score = speech_coverage * 3.5 - (largest_gap - 1.4).clamp(0.0, 4.0) * 0.75;
 
     let first = ordered.first().expect("non-empty cue window");
     let last = ordered.last().expect("non-empty cue window");
