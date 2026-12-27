@@ -173,13 +173,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let engine = options.diarization_engine.clone().or_else(|| env::var_os("RUSTKLAP_DIARIZATION_ENGINE").map(PathBuf::from));
+    let engine = options.diarization_engine.clone().or_else(|| {
+        if options.diarization_auto {
+            None
+        } else {
+            env::var_os("RUSTKLAP_DIARIZATION_ENGINE").map(PathBuf::from)
+        }
+    });
     let speaker_segments = if let Some(path) = options.diarization.as_deref() {
         load_diarization(path, duration)?
-    } else if let Some(engine_path) = engine.as_deref() {
-        let generated = output.join("diarization.generated.json");
-        run_diarization_engine(engine_path, &input, &generated, &output)?;
-        load_diarization(&generated, duration)?
     } else if options.diarization_auto {
         #[cfg(feature = "native-diarization")]
         {
@@ -194,6 +196,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         {
             return Err("--diarization-auto is unavailable in this build; use the native-diarization feature.".into());
         }
+    } else if let Some(engine_path) = engine.as_deref() {
+        let generated = output.join("diarization.generated.json");
+        run_diarization_engine(engine_path, &input, &generated, &output)?;
+        load_diarization(&generated, duration)?
     } else {
         Vec::new()
     };
