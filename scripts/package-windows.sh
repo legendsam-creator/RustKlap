@@ -71,8 +71,10 @@ curl -fL --retry 3 --retry-delay 2 "$whisper_url" -o "$whisper_path"
 printf '%s  %s\n' "$whisper_sha256" "$whisper_path" | sha256sum -c -
 whisper_extract="$root/dist/whisper-download/extracted"
 mkdir -p "$whisper_extract" "$stage/speech-runtime" "$stage/Whisper-Licenses"
+unzip -t "$whisper_path"
+unzip -l "$whisper_path" | sed -n "1,100p"
 unzip -q "$whisper_path" -d "$whisper_extract"
-whisper_cli="$(find "$whisper_extract" -type f -iname 'whisper-cli.exe' -print -quit)"
+whisper_cli="$(find "$whisper_extract" -type f \\( -iname 'whisper-cli.exe' -o -iname 'main.exe' \\) -print -quit)"
 if [[ -z "$whisper_cli" ]]; then
   echo "The pinned whisper.cpp archive does not contain whisper-cli.exe."
   find "$whisper_extract" -maxdepth 4 -type f | sed -n "1,80p"
