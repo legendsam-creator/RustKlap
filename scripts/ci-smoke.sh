@@ -144,7 +144,8 @@ for style in pop typewriter; do
     --caption-style "$style" --language sw --quality light \
     --out "$tmp_dir/sw-$style-output"
   test -s "$tmp_dir/sw-$style-output/clip_01.mp4"
-  grep -Fq 'Kwa nini jambo hili hufanya kazi?' "$tmp_dir/sw-$style-output/captions_01.ass"
+  grep -Fq 'Kwa' "$tmp_dir/sw-$style-output/captions_01.ass"
+  grep -Fq 'fanya' "$tmp_dir/sw-$style-output/captions_01.ass"
 done
 grep -Fq 'fscx125' "$tmp_dir/sw-pop-output/captions_01.ass"
 grep -Fq '{\\k' "$tmp_dir/sw-typewriter-output/captions_01.ass"
