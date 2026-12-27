@@ -11,6 +11,8 @@ ffmpeg_sha256="c87b9288b5b292f679f3da9ee9a2db9a32fada9166c6f491326b463c5e375494"
 whisper_archive="whisper-bin-x64.zip"
 whisper_url="https://github.com/ggml-org/whisper.cpp/releases/download/b5907/$whisper_archive"
 whisper_sha256="ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
+model_url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+model_sha256="be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
 
 test -s "$target"
 rm -rf "$stage" "$package" "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
@@ -19,7 +21,6 @@ mkdir -p "$stage" "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
 cp "$target" "$stage/RustKlap.exe"
 cp "$root/windows/run-rustklap-studio.bat" "$stage/"
 cp "$root/windows/check-prerequisites.ps1" "$stage/"
-cp "$root/windows/setup-speech-model.ps1" "$stage/"
 cp "$root/LICENSE" "$stage/"
 
 archive_path="$root/dist/ffmpeg-download/$ffmpeg_archive"
@@ -64,8 +65,8 @@ include GPL-only libx264; RustKlap detects the available encoder and falls back
 to the native MPEG-4 encoder when an H.264 encoder is unavailable.
 TXT
 
-# Bundle a pinned, CPU-only whisper.cpp runtime. The model weights are downloaded
-# separately on first launch so the base ZIP remains smaller.
+# Bundle the pinned CPU runtime and multilingual model together. The release ZIP
+# is self-contained: end users do not download or install speech assets.
 whisper_path="$root/dist/whisper-download/$whisper_archive"
 curl -fL --retry 3 --retry-delay 2 "$whisper_url" -o "$whisper_path"
 printf '%s  %s\n' "$whisper_sha256" "$whisper_path" | sha256sum -c -
@@ -92,10 +93,16 @@ Pinned upstream build: b5907
 Archive: $whisper_archive
 Archive SHA-256: $whisper_sha256
 Source: https://github.com/ggml-org/whisper.cpp/tree/b5907
-The model weights are not bundled. setup-speech-model.ps1 downloads the
-multilingual tiny model from the upstream ggerganov/whisper.cpp model repository
-and verifies its pinned SHA-256 before installing it.
+The multilingual tiny model is bundled at ../models/ggml-tiny.bin and its
+SHA-256 is verified during packaging. Model weights are from the upstream
+ggerganov/whisper.cpp model repository; see MODEL-WEIGHTS-NOTICE.txt.
 TXT
+
+mkdir -p "$stage/models"
+model_path="$stage/models/ggml-tiny.bin"
+curl -fL --retry 3 --retry-delay 2 "$model_url" -o "$model_path"
+printf '%s  %s\\n' "$model_sha256" "$model_path" | sha256sum -c -
+test -s "$model_path"
 
 for dll in libgcc_s_seh-1.dll libwinpthread-1.dll; do
   dll_path="$(x86_64-w64-mingw32-gcc -print-file-name="$dll" 2>/dev/null || true)"
@@ -109,24 +116,23 @@ RustKlap Studio — Windows x64
 
 1. Extract this folder to a writable location.
 2. Double-click run-rustklap-studio.bat.
-3. On first launch, choose Yes to download the multilingual tiny speech model
-   (about 78 MB). The bundled whisper.cpp CPU runtime needs no separate install.
-   The model is SHA-256 verified and stored in the models folder. Choose No to
-   skip transcription and use an SRT file instead.
-4. The launcher starts RustKlap and opens http://127.0.0.1:8787.
+3. RustKlap starts with transcription ready; the CPU runtime and multilingual
+   English/Kiswahili tiny model are already included in this ZIP.
+4. The launcher opens http://127.0.0.1:8787.
 5. Keep the minimized RustKlap Server window open while editing.
 6. Close that server window to stop the local studio.
 
-FFmpeg, FFprobe and the whisper.cpp CPU runtime are bundled. The speech model is
-downloaded on first use; English and Kiswahili use the same multilingual model.
+FFmpeg, FFprobe, whisper.cpp and the verified speech model are bundled. No
+separate installer, model download, Python environment or PATH configuration
+is required.
 All processing is local. Source videos and uploaded transcripts are removed from
 temporary input storage after each render. Finished clips are stored in
 rustklap-data beside the executable.
 
-The model is the small Whisper multilingual tiny model. Larger models can improve
-recognition but need more memory and are not recommended for low-memory PCs.
-Speaker diarization remains an optional external adapter; visual speaker framing
-is experimental. See FFmpeg-Licenses and Whisper-Licenses for notices.
+The bundled model is the small multilingual Whisper tiny model. Larger models
+can improve recognition but need more memory and are not required. Speaker
+diarization remains an optional external adapter; visual speaker framing is
+experimental. See FFmpeg-Licenses and Whisper-Licenses for notices.
 TXT
 
 (
@@ -135,6 +141,7 @@ TXT
 )
 test -s "$package"
 test -s "$stage/speech-runtime/whisper-cli.exe"
-test -s "$stage/setup-speech-model.ps1"
+test -s "$stage/models/ggml-tiny.bin"
+test ! -e "$stage/setup-speech-model.ps1"
 rm -rf "$root/dist/ffmpeg-download" "$root/dist/whisper-download"
 echo "Created $package"

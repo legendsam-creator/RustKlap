@@ -114,7 +114,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from))
                 .or_else(default_whisper_model);
             let Some(model_path) = model else {
-                return Err("No transcript or speech model found. On Windows, run the packaged launcher once to install the verified multilingual model, or provide --whisper-model / RUSTKLAP_WHISPER_MODEL.".into());
+                return Err("No transcript or bundled speech model found. Re-extract the complete Windows release package, or provide --whisper-model / RUSTKLAP_WHISPER_MODEL.".into());
             };
             transcribe(&input, &output, &model_path, &options.language)?
         }
@@ -1391,7 +1391,7 @@ USAGE:
 OPTIONS:
   --out <folder>              Output folder (default: rustklap-output)
   --transcript <file.srt>     Use an existing subtitle transcript
-  --whisper-model <model>     Optional; packaged Windows builds auto-detect the installed model
+  --whisper-model <model>     Optional; packaged Windows builds auto-detect the bundled model
   --language <en|sw>          Whisper language: English (default) or Kiswahili
   --count <n>                 Number of clips (default: 5, max: 30)
   --min-seconds <n>           Minimum clip length (default: 25)

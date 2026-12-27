@@ -19,12 +19,15 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if exist "%~dp0speech-runtime\whisper-cli.exe" (
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-speech-model.ps1"
-  if errorlevel 1 (
-    echo.
-    echo Speech setup was not completed. You can still use uploaded SRT transcripts.
-  )
+if not exist "%~dp0speech-runtime\whisper-cli.exe" (
+  echo The bundled Whisper runtime is missing. Re-extract the complete release ZIP.
+  pause
+  exit /b 1
+)
+if not exist "%~dp0models\ggml-tiny.bin" (
+  echo The bundled multilingual speech model is missing. Re-extract the complete release ZIP.
+  pause
+  exit /b 1
 )
 echo Starting RustKlap Studio at http://127.0.0.1:8787
 echo Keep the RustKlap server window open while using the studio.

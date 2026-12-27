@@ -48,6 +48,9 @@ jobs:
             test -s dist/windows-x64/ffmpeg.exe
             test -s dist/windows-x64/ffprobe.exe
             test -s dist/windows-x64/FFmpeg-Licenses/COPYING.LGPLv2.1
+            test -s dist/windows-x64/models/ggml-tiny.bin
+            test ! -e dist/windows-x64/setup-speech-model.ps1
+            unzip -l dist/RustKlap-windows-x64.zip | grep -F 'models/ggml-tiny.bin'
       - store_artifacts:
           path: dist/RustKlap-windows-x64.zip
           destination: RustKlap-windows-x64.zip

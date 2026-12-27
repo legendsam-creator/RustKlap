@@ -8,7 +8,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Loopback-only browser studio at `http://127.0.0.1:8787`.
 - Sequential batch upload of multiple videos.
 - Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
-- Optional SRT transcript upload or local whisper.cpp transcription. The Windows release bundles the CPU runtime and provides a first-run, SHA-256-verified download of the multilingual tiny model (English/Kiswahili); no separate Whisper application installation is needed.
+- Optional SRT transcript upload or local whisper.cpp transcription. The Windows release bundles the CPU runtime and SHA-256-verified multilingual tiny model (English/Kiswahili); speech recognition works immediately after extraction with no model installer or separate download.
 - Transcript-window highlight ranking and non-overlapping clip selection, with a bounded FFmpeg silence/activity signal in ranking; this is not speech recognition, emotion detection or speaker diarization.
 - Optional scene-aware clip-edge snapping using a 2 fps FFmpeg scene scan; it keeps the requested duration range and falls back to transcript timing if the scan fails.
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
@@ -35,8 +35,8 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 
 - First-release interface languages: English and Kiswahili (Swahili).
 - The explainable highlight scorer evaluates temporal story structure and source-specific vocabulary, and includes English and common Kiswahili patterns; it remains heuristic, not semantic AI.
-- Local Whisper transcription accepts `--language en` or `--language sw`; English is the default. The Windows ZIP bundles a pinned CPU-only whisper.cpp runtime. Its launcher offers to download the multilingual tiny model (about 78 MB) and verifies its SHA-256 before use. The model is stored in `models/ggml-tiny.bin`; the studio pre-fills this path.
-- Kiswahili transcription requires a multilingual Whisper model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili. The managed Windows model is multilingual and supports both English and Kiswahili.
+- Local Whisper transcription accepts `--language en` or `--language sw`; English is the default. The Windows ZIP bundles a pinned CPU-only whisper.cpp runtime. The ZIP includes the multilingual tiny model at `models/ggml-tiny.bin`; its SHA-256 is verified during release packaging. The studio pre-fills this bundled path.
+- Kiswahili transcription requires a multilingual Whisper model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili. The bundled Windows model is multilingual and supports both English and Kiswahili.
 - Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.
 - Other interface and transcription languages are deliberately deferred until the English/Kiswahili experience is complete and validated.
 
@@ -144,7 +144,7 @@ Alternatively set `RUSTKLAP_WHISPER_MODEL` in the environment.
 
 ## Windows package
 
-CircleCI builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media tools first on PATH, so a separate FFmpeg installation is not required. Local Whisper and a multilingual model remain optional external installs. Cross-compilation and package inspection run in CircleCI; native Windows runtime testing is still required.
+CircleCI builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation and package inspection run in CircleCI; native Windows runtime testing is still required.
 
 ## Output files
 
@@ -164,7 +164,7 @@ CircleCI is the supported CI provider. Configuration lives in `.circleci/config.
 
 1. Replace heuristic scoring with a better local semantic highlight ranker.
 2. Add optional model-backed face detection and subject tracking.
-3. Add scene-boundary-aware clip selection and scene-aware crop transitions.
+3. Add native audio diarization and speaker identity inference to the bundled Rust pipeline.
 4. Validate speaker-aware framing against representative real multi-person footage; then improve multi-person layouts.
 5. Expand project editing with timeline-based trimming and ordering, more caption templates and title presets.
 6. Complete native Windows runtime acceptance tests, sign the release, and verify the installer/package on a clean Windows machine.
