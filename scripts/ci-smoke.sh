@@ -136,6 +136,19 @@ SRT
 grep -Eq 'Scene-aware scan detected [1-9][0-9]* potential scene boundaries' "$tmp_dir/scene-aware.log"
 test -s "$tmp_dir/scene-output/clip_01.mp4"
 
+# Exercise animated captions with real Kiswahili Unicode transcript cues.
+for style in pop typewriter; do
+  ./target/release/rustklap "$tmp_dir/scene-source.mp4" \
+    --transcript "$tmp_dir/scene-source.srt" \
+    --count 1 --min-seconds 5 --max-seconds 8 \
+    --caption-style "$style" --language sw --quality light \
+    --out "$tmp_dir/sw-$style-output"
+  test -s "$tmp_dir/sw-$style-output/clip_01.mp4"
+  grep -Fq 'Kwa nini jambo hili hufanya kazi?' "$tmp_dir/sw-$style-output/captions_01.ass"
+done
+grep -Fq 'fscx125' "$tmp_dir/sw-pop-output/captions_01.ass"
+grep -Fq '{\\k' "$tmp_dir/sw-typewriter-output/captions_01.ass"
+
 
 ./target/release/rustklap serve --port 18787 --data "$tmp_dir/server-data" >"$tmp_dir/server.log" 2>&1 &
 server_pid=$!
