@@ -26,6 +26,15 @@ $embeddingHash = "1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e
 
 function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$ExpectedHash) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    if (Test-Path $Path -PathType Leaf) {
+        $cachedHash = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($cachedHash -eq $ExpectedHash.ToLowerInvariant()) {
+            Write-Host "Reusing checksum-verified download: $([System.IO.Path]::GetFileName($Path))"
+            return $Path
+        }
+        Write-Warning "Cached download checksum mismatch; downloading a fresh copy."
+        Remove-Item -Force $Path
+    }
     Write-Host "Downloading $([System.IO.Path]::GetFileName($Path)) with SHA-256 verification..."
     & curl.exe -fL --retry 3 --retry-delay 2 --progress-bar --output $Path $Url
     if ($LASTEXITCODE -ne 0) { throw "Download failed for $Url (curl exit $LASTEXITCODE)" }
@@ -34,7 +43,9 @@ function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$ExpectedHash
     return $Path
 }
 
-Remove-Item -Recurse -Force $stage,$downloads -ErrorAction SilentlyContinue
+# Keep verified downloads so rerunning this script does not repeat large transfers.
+# Rebuild the staging tree from scratch to prevent stale files entering the release.
+Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 Remove-Item -Force $package -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $stage,$downloads | Out-Null
 Copy-Item $target (Join-Path $stage "RustKlap.exe")
@@ -79,9 +90,33 @@ $diarizationDir = Join-Path $models "diarization"
 New-Item -ItemType Directory -Force -Path $diarizationDir | Out-Null
 $segArchive = Get-VerifiedDownload $segmentationUrl (Join-Path $downloads "pyannote-segmentation.tar.bz2") $segmentationArchiveHash
 $segExtract = Join-Path $downloads "pyannote-segmentation"
-New-Item -ItemType Directory -Force -Path $segExtract | Out-Null
-& tar.exe -xjf $segArchive -C $segExtract
-if ($LASTEXITCODE -ne 0) { throw "Could not extract pyannote segmentation model archive" }
+if (-not (Test-Path $segExtract -PathType Container)) {
+    New-Item -ItemType Directory -Force -Path $segExtract | Out-Null
+}
+$existingSegModel = Get-ChildItem -Path $segExtract -Filter "model.int8.onnx" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($existingSegModel) {
+    $existingHash = (Get-FileHash -Path $existingSegModel.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($existingHash -ne $segmentationModelHash) {
+        Remove-Item -Recurse -Force $segExtract
+        New-Item -ItemType Directory -Force -Path $segExtract | Out-Null
+        $existingSegModel = $null
+    }
+}
+if (-not $existingSegModel) {
+    Write-Host "Extracting verified pyannote archive. This is CPU-intensive; progress will be reported every 30 seconds."
+    $tarPath = (Get-Command tar.exe -ErrorAction Stop).Source
+    $tarProcess = Start-Process -FilePath $tarPath -ArgumentList @("-xjf", $segArchive, "-C", $segExtract) -PassThru -NoNewWindow
+    while (-not $tarProcess.HasExited) {
+        Start-Sleep -Seconds 30
+        $tarProcess.Refresh()
+        if (-not $tarProcess.HasExited) {
+            Write-Host "Still extracting pyannote segmentation archive..."
+        }
+    }
+    $tarProcess.WaitForExit()
+    if ($tarProcess.ExitCode -ne 0) { throw "Could not extract pyannote segmentation model archive (tar exit $($tarProcess.ExitCode))" }
+    Write-Host "Pyannote archive extraction completed."
+}
 $segModel = Get-ChildItem -Path $segExtract -Filter "model.int8.onnx" -File -Recurse | Select-Object -First 1
 if (-not $segModel) { throw "Segmentation archive did not contain model.int8.onnx" }
 $segTarget = Join-Path $diarizationDir "model.int8.onnx"
