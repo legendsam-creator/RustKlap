@@ -91,7 +91,7 @@ for style in pop typewriter; do
   ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/$style-output/clip_01.mp4" >/dev/null
 done
 grep -Fq 'fscx125' "$tmp_dir/pop-output/captions_01.ass"
-grep -Fq '{\\k' "$tmp_dir/typewriter-output/captions_01.ass"
+grep -Fq '{\k' "$tmp_dir/typewriter-output/captions_01.ass"
 cat > "$tmp_dir/feedback.tsv" <<'FEEDBACK'
 good-one	good	solar battery energy
 good-two	good	solar battery design
