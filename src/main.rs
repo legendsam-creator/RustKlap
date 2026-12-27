@@ -1356,7 +1356,7 @@ REQUIREMENTS:
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   --focus-x sets manual crop; --speaker-aware follows likely speaking faces when confidence is high.
-  --diarization accepts {"segments":[{"start":0.0,"end":2.5,"speaker":"speaker_0"}]}; labels must come from an audio diarization engine.
+  --diarization accepts {{"segments":[{{"start":0.0,"end":2.5,"speaker":"speaker_0"}}]}}; labels must come from an audio diarization engine.
   Speaker framing matches supplied audio speaker timestamps to visible mouth motion; it does not generate voice identities itself.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
