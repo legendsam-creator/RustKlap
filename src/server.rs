@@ -349,7 +349,7 @@ fn handle_connection(
             if diarization_auto && !diarization_engine.is_empty() {
                 let _ = fs::remove_file(&input_path);
                 let _ = fs::remove_dir_all(&output_dir);
-                write_json(&mut reader, 400, "{\\"error\\":\\"Choose built-in diarization or the external adapter, not both\\"}")?;
+                write_json(&mut reader, 400, r#"{"error":"Choose built-in diarization or the external adapter, not both"}"#)?;
                 return Ok(());
             }
             if diarization_engine.chars().count() > 1024 {
