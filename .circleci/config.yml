@@ -10,7 +10,7 @@ jobs:
       - run:
           name: Resolve Cargo dependencies
           command: |
-            if grep -q 'name = "rs-face"' Cargo.lock; then
+            if grep -q 'name = "serde"' Cargo.lock && grep -q 'name = "serde_json"' Cargo.lock; then
               cargo metadata --locked --format-version 1 >/dev/null
             else
               cargo generate-lockfile

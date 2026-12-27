@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use serde::Deserialize;
 
 mod media;
 mod server;
@@ -31,6 +32,19 @@ struct Options {
     keep_editable: bool,
     face_tracking: bool,
     scene_aware: bool,
+    diarization: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+struct SpeakerSegment {
+    start: f64,
+    end: f64,
+    speaker: String,
+}
+
+#[derive(Deserialize)]
+struct DiarizationDocument {
+    segments: Vec<SpeakerSegment>,
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +55,7 @@ struct RenderSettings<'a> {
     aspect_ratio: &'a str,
     hook_title: &'a str,
     face_tracking: bool,
+    speaker_segments: &'a [SpeakerSegment],
 }
 
 fn main() {
@@ -153,6 +168,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    let speaker_segments = options.diarization.as_deref()
+        .map(|path| load_diarization(path, duration))
+        .transpose()?
+        .unwrap_or_default();
+    if !speaker_segments.is_empty() {
+        let speakers = speaker_segments.iter().map(|segment| segment.speaker.as_str())
+            .collect::<std::collections::HashSet<_>>().len();
+        println!("Loaded {} diarization segments across {} speaker labels.", speaker_segments.len(), speakers);
+    }
+
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
         return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
@@ -170,6 +195,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         aspect_ratio: &options.aspect_ratio,
         hook_title: &options.hook_title,
         face_tracking: options.face_tracking,
+        speaker_segments: &speaker_segments,
     };
     for (index, candidate) in selected.iter().enumerate() {
         render_clip(
@@ -357,6 +383,51 @@ fn snap_candidates_to_scene_boundaries(
     candidates
 }
 
+fn parse_diarization_json(input: &str, media_duration: f64) -> Result<Vec<SpeakerSegment>, Box<dyn Error>> {
+    if !media_duration.is_finite() || media_duration <= 0.0 {
+        return Err("Diarization validation requires a valid media duration.".into());
+    }
+    let mut document: DiarizationDocument = serde_json::from_str(input)
+        .map_err(|error| format!("Invalid diarization JSON: {error}"))?;
+    if document.segments.is_empty() {
+        return Err("Diarization JSON must contain at least one speaker segment.".into());
+    }
+    for (index, segment) in document.segments.iter().enumerate() {
+        if !segment.start.is_finite()
+            || !segment.end.is_finite()
+            || segment.start < 0.0
+            || segment.end <= segment.start
+            || segment.end > media_duration + 0.05
+        {
+            return Err(format!("Diarization segment {} has invalid timestamps.", index + 1).into());
+        }
+        let label = segment.speaker.trim();
+        if label.is_empty() || label.len() > 64 || label.chars().any(char::is_control) {
+            return Err(format!("Diarization segment {} has an invalid speaker label.", index + 1).into());
+        }
+    }
+    document.segments.sort_by(|left, right| {
+        left.start.partial_cmp(&right.start).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(document.segments)
+}
+
+fn load_diarization(path: &Path, media_duration: f64) -> Result<Vec<SpeakerSegment>, Box<dyn Error>> {
+    let input = fs::read_to_string(path)?;
+    parse_diarization_json(&input, media_duration)
+}
+
+fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> {
+    let mut active = segments.iter()
+        .filter(|segment| segment.start <= timestamp && timestamp < segment.end)
+        .map(|segment| segment.speaker.as_str());
+    let first = active.next()?;
+    if active.any(|speaker| speaker != first) {
+        return None;
+    }
+    Some(first)
+}
+
 fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
     let input = args.first().ok_or("Missing input video path")?;
     if input.starts_with('-') {
@@ -382,6 +453,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
         keep_editable: false,
         face_tracking: false,
         scene_aware: false,
+        diarization: None,
     };
 
     let mut index = 1;
@@ -420,6 +492,7 @@ fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
             "--prompt" => options.prompt = value.to_string(),
             "--hook-title" => options.hook_title = value.split_whitespace().collect::<Vec<_>>().join(" "),
             "--feedback-file" => options.feedback_file = Some(PathBuf::from(value)),
+            "--diarization" => options.diarization = Some(PathBuf::from(value)),
             _ => return Err(format!("Unknown option: {flag}").into()),
         }
         index += 2;
@@ -663,6 +736,7 @@ fn face_tracking_crop_expression(
     input: &Path,
     candidate: &Candidate,
     cues: &[Cue],
+    speaker_segments: &[SpeakerSegment],
     output: &Path,
     index: usize,
 ) -> Result<Option<String>, Box<dyn Error>> {
@@ -759,6 +833,7 @@ fn face_tracking_crop_expression(
     let mut previous_speaker: Option<u32> = None;
     let mut confident_speaker_samples = 0usize;
     let mut speaker_switches = 0usize;
+    let mut speaker_face_assignments: HashMap<String, u32> = HashMap::new();
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
         let mut frame_file = File::open(frame_path)?;
@@ -770,9 +845,14 @@ fn face_tracking_crop_expression(
         let media_timestamp = candidate.start + timestamp;
         // Transcript timing acts as a lightweight speech-activity window.
         // It does not prove that the visible person is speaking.
-        let dialogue_active = cues.iter().any(|cue| {
-            cue.start <= media_timestamp + 0.18 && cue.end >= media_timestamp - 0.18
-        });
+        let diarized_speaker = speaker_at_time(speaker_segments, media_timestamp);
+        let dialogue_active = if speaker_segments.is_empty() {
+            cues.iter().any(|cue| {
+                cue.start <= media_timestamp + 0.18 && cue.end >= media_timestamp - 0.18
+            })
+        } else {
+            diarized_speaker.is_some()
+        };
 
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
@@ -843,15 +923,24 @@ fn face_tracking_crop_expression(
                 let clearly_dominant = second_score
                     .map(|second| best.mouth_motion >= second * 1.18 + 0.5)
                     .unwrap_or(true);
-                let previous_face = previous_speaker
-                    .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
-                let stable_previous = previous_face
-                    .filter(|face| best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.22);
-                let speaker = stable_previous.or(if clearly_dominant {
-                    Some(best)
+                let speaker = if let Some(label) = diarized_speaker {
+                    let mapped_face = speaker_face_assignments.get(label)
+                        .and_then(|id| by_motion.iter().find(|face| face.id == *id).copied());
+                    let stable_mapping = mapped_face.filter(|face| {
+                        best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.30
+                    });
+                    let selected = stable_mapping.or(if clearly_dominant { Some(best) } else { None });
+                    if let Some(face) = selected {
+                        speaker_face_assignments.insert(label.to_string(), face.id);
+                    }
+                    selected
                 } else {
-                    None
-                });
+                    let previous_face = previous_speaker
+                        .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
+                    previous_face
+                        .filter(|face| best.mouth_motion - face.mouth_motion <= best.mouth_motion * 0.22)
+                        .or(if clearly_dominant { Some(best) } else { None })
+                };
 
                 if let Some(speaker) = speaker {
                     if previous_speaker.is_some_and(|previous| previous != speaker.id) {
@@ -938,6 +1027,7 @@ fn face_tracking_crop_expression(
     _input: &Path,
     _candidate: &Candidate,
     _cues: &[Cue],
+    _speaker_segments: &[SpeakerSegment],
     _output: &Path,
     _index: usize,
 ) -> Result<Option<String>, Box<dyn Error>> {
@@ -992,7 +1082,7 @@ fn render_clip(
 
     let clip_name = format!("clip_{index:02}.mp4");
     let crop_x = if settings.face_tracking {
-        face_tracking_crop_expression(input, candidate, cues, output, index)?
+        face_tracking_crop_expression(input, candidate, cues, settings.speaker_segments, output, index)?
             .unwrap_or_else(|| format!("(iw-ow)*{:.2}/100", settings.focus_x))
     } else {
         format!("(iw-ow)*{:.2}/100", settings.focus_x)
@@ -1249,6 +1339,7 @@ OPTIONS:
   --prompt <text>              Boost windows with matching transcript keywords
   --hook-title <text>          Add a title overlay during the opening 3.5 seconds
   --feedback-file <path>       Apply local good/bad clip feedback after 2+ of each
+  --diarization <file.json>     Use timestamped speaker segments to guide face matching
   --speaker-aware              Estimate the visible active speaker from SRT timing + mouth motion (experimental)
   --face-tracking              Alias for --speaker-aware (legacy flag)
   --scene-aware                Scan at 2 fps and snap nearby clip edges to scene cuts
@@ -1265,7 +1356,8 @@ REQUIREMENTS:
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
   --focus-x sets manual crop; --speaker-aware follows likely speaking faces when confidence is high.
-  Speaker framing uses subtitle timing and visual mouth motion; it is not voice diarization or identity recognition.
+  --diarization accepts {"segments":[{"start":0.0,"end":2.5,"speaker":"speaker_0"}]}; labels must come from an audio diarization engine.
+  Speaker framing matches supplied audio speaker timestamps to visible mouth motion; it does not generate voice identities itself.
   --quality light reduces pixel count for lower-resource computers.
   --aspect-ratio selects the output layout; 16:9 light uses 1280×720.
   --prompt uses keyword overlap only; it is not semantic AI.
@@ -1273,6 +1365,7 @@ NOTES:
   --language applies to local Whisper only; Kiswahili needs a multilingual model (not *.en.bin).
   --feedback-file applies a lightweight local keyword ranker after 2 good and 2 poor ratings.
   --speaker-aware is experimental; when its visual speech signal is weak, dominant-face framing is used.
+  --diarization accepts precomputed audio speaker segments and associates labels with visible face tracks over time.
   --scene-aware performs an extra low-rate FFmpeg scan and snaps edges within 1 second only when duration remains valid.
   --editable retains clean, caption-free clip intermediates for later re-rendering.
   Review timing, framing, captions and rights before publishing.
@@ -1334,6 +1427,52 @@ mod caption_tests {
         ]).unwrap();
         assert!(current.face_tracking);
         assert!(legacy.face_tracking);
+    }
+
+    #[test]
+    fn diarization_parser_sorts_and_validates_speaker_segments() {
+        let json = r#"{"segments":[
+            {"start":3.0,"end":4.5,"speaker":"speaker_1"},
+            {"start":0.5,"end":2.0,"speaker":"speaker_0"}
+        ]}"#;
+        let parsed = parse_diarization_json(json, 5.0).unwrap();
+        assert_eq!(parsed[0].speaker, "speaker_0");
+        assert_eq!(parsed[1].speaker, "speaker_1");
+        assert_eq!(speaker_at_time(&parsed, 1.0), Some("speaker_0"));
+        assert_eq!(speaker_at_time(&parsed, 3.5), Some("speaker_1"));
+        assert_eq!(speaker_at_time(&parsed, 2.5), None);
+    }
+
+    #[test]
+    fn diarization_parser_rejects_invalid_timestamps_and_labels() {
+        let invalid_time = r#"{"segments":[{"start":2.0,"end":1.0,"speaker":"speaker_0"}]}"#;
+        let empty_label = r#"{"segments":[{"start":0.0,"end":1.0,"speaker":" "}]}"#;
+        let out_of_range = r#"{"segments":[{"start":0.0,"end":8.0,"speaker":"speaker_0"}]}"#;
+        assert!(parse_diarization_json(invalid_time, 5.0).is_err());
+        assert!(parse_diarization_json(empty_label, 5.0).is_err());
+        assert!(parse_diarization_json(out_of_range, 5.0).is_err());
+    }
+
+    #[test]
+    fn overlapping_different_speaker_segments_are_ambiguous_for_single_face_crop() {
+        let json = r#"{"segments":[
+            {"start":0.0,"end":2.0,"speaker":"speaker_0"},
+            {"start":1.0,"end":3.0,"speaker":"speaker_1"}
+        ]}"#;
+        let parsed = parse_diarization_json(json, 5.0).unwrap();
+        assert_eq!(speaker_at_time(&parsed, 1.5), None);
+        assert_eq!(speaker_at_time(&parsed, 2.5), Some("speaker_1"));
+    }
+
+    #[test]
+    fn diarization_option_is_optional_and_parsed() {
+        let options = parse_args(&[
+            "video.mp4".to_string(),
+            "--diarization".to_string(),
+            "speakers.json".to_string(),
+        ]).unwrap();
+        assert_eq!(options.diarization, Some(PathBuf::from("speakers.json")));
+        assert!(parse_args(&["video.mp4".to_string(), "--diarization".to_string()]).is_err());
     }
 
     #[test]

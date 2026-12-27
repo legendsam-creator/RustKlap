@@ -18,4 +18,6 @@ default = ["face-tracking"]
 face-tracking = ["dep:rs-face"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 rs-face = { git = "https://github.com/hamr-hub/rs-face", rev = "c372fa5843d88fea66a0d96ec39e62107b5cbe3d", default-features = false, features = ["detector-haar"], optional = true }

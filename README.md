@@ -18,7 +18,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
-- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 2 fps and compares lower-face motion with upper-face motion while SRT/Whisper cues indicate dialogue. It estimates the likely visible speaker, smooths crop movement, and falls back to the dominant persistent face when confidence is weak.
+- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 2 fps and compares lower-face motion with upper-face motion. It can use subtitle timing or a supplied audio diarization JSON timeline to associate timestamped speaker labels with visible face tracks; it smooths crop movement and falls back to the dominant persistent face when confidence is weak. The audio diarization timeline is supplied by an external local diarization engine; RustKlap does not yet infer voice identities itself.
 - CSV clip manifest with timestamps, score and transcript excerpt.
 - Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, split a rendered clip into two saved parts with separate, time-adjusted SRT captions, split saved edits or split parts again, and render MP4 revisions from clean intermediates.
 - Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
@@ -29,7 +29,7 @@ All media processing is local. The Rust application uses the small pure-Rust `rs
 
 ## Current limitations
 
-This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, source-specific vocabulary, English/Kiswahili signals and local feedback. A low-cost FFmpeg silence scan adds a bounded audio-activity signal; background music and sound effects can still influence it, so it is not semantic audio understanding. The ranker remains an explainable heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion; it is not audio speaker diarization, voice identity recognition, or a guarantee of the correct speaker. Real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
+This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, source-specific vocabulary, English/Kiswahili signals and local feedback. A low-cost FFmpeg silence scan adds a bounded audio-activity signal; background music and sound effects can still influence it, so it is not semantic audio understanding. The ranker remains an explainable heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion. Optional audio diarization JSON can supply timestamped speaker labels for cross-modal face matching, but RustKlap does not yet include a voice-embedding diarization model. It does not recognize a person across unrelated recordings, and real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
 
 ## Language support
 
@@ -39,6 +39,21 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 - Kiswahili transcription requires a multilingual whisper.cpp model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili.
 - Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.
 - Other interface and transcription languages are deliberately deferred until the English/Kiswahili experience is complete and validated.
+
+## Audio diarization input (experimental)
+
+RustKlap can consume timestamped speaker segments from a local diarization tool and align them with visible face tracks. Provide `--diarization speakers.json` together with `--speaker-aware`. The JSON format is:
+
+```json
+{
+  "segments": [
+    { "start": 0.25, "end": 2.80, "speaker": "speaker_0" },
+    { "start": 3.10, "end": 5.40, "speaker": "speaker_1" }
+  ]
+}
+```
+
+Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file; it does not yet generate diarization labels itself.
 
 ## Requirements
 
