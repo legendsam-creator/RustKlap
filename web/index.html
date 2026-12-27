@@ -219,13 +219,13 @@
         </div>
         <div class="optional">
           <label for="whisperModel">Local Whisper model path (optional)</label>
-          <input id="whisperModel" type="text" placeholder="models/ggml-base.en.bin">
-          <p class="hint">Requires whisper-cli from whisper.cpp already installed. Nothing is downloaded automatically.</p>
+          <input id="whisperModel" type="text" value="models/ggml-tiny.bin" placeholder="models/ggml-tiny.bin">
+          <p class="hint">Windows release includes the CPU speech runtime. The launcher can download and verify the small multilingual English/Kiswahili model on first start; upload an SRT instead to skip transcription.</p>
         </div>
         <div class="optional">
           <label for="diarizationEngine">Optional audio diarization engine executable</label>
           <input id="diarizationEngine" type="text" placeholder="C:\\Tools\\diarizer.exe">
-          <p class="hint">Separate installation. Must accept --input VIDEO --output JSON --format rustklap-json. No ML runtime is bundled or downloaded.</p>
+          <p class="hint">Advanced option only. The Windows release bundles speech-to-text, but audio speaker diarization is not yet built in. An external adapter must accept --input VIDEO --output JSON --format rustklap-json.</p>
         </div>
         <button class="primary" id="processButton" disabled>Generate clips ↗</button>
         <div class="progress-wrap" id="progressWrap">
