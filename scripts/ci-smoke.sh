@@ -261,7 +261,13 @@ curl -fsS "http://127.0.0.1:18787/media/ci-smoke/sequence_02.mp4" -o "$tmp_dir/c
 test -s "$tmp_dir/crossfade.mp4"
 test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$tmp_dir/crossfade.mp4")" = "720x1280"
 crossfade_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_dir/crossfade.mp4")"
-awk -v duration="$crossfade_duration" 'BEGIN { if (duration < 15.2 || duration > 15.8) exit 1 }'
+# Compare to this run's measured hard-cut duration. The selected clip length
+# can vary with the highlight ranker, while the transition itself must overlap
+# the sequence by approximately half a second.
+awk -v hardcut="$sequence_duration" -v crossfade="$crossfade_duration" 'BEGIN {
+  overlap = hardcut - crossfade;
+  if (overlap < 0.35 || overlap > 0.65) exit 1
+}'
 
 
 
