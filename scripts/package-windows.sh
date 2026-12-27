@@ -82,6 +82,9 @@ whisper_bin="$(dirname "$whisper_cli")"
 cp "$whisper_cli" "$stage/speech-runtime/whisper-cli.exe"
 find "$whisper_bin" -maxdepth 1 -type f -iname '*.dll' -exec cp {} "$stage/speech-runtime/" \;
 file "$stage/speech-runtime/whisper-cli.exe" | grep -Fq "PE32+"
+test -s "$stage/Whisper-Licenses/LICENSE"
+runtime_dll_count="$(find "$stage/speech-runtime" -maxdepth 1 -type f -iname '*.dll' | wc -l)"
+test "$runtime_dll_count" -gt 0
 curl -fL --retry 3 -o "$stage/Whisper-Licenses/LICENSE" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/LICENSE"
 cat > "$stage/Whisper-Licenses/WHISPER-RUNTIME-NOTICE.txt" <<TXT
 Bundled CPU runtime: whisper.cpp
