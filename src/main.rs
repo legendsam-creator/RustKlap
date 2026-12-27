@@ -198,7 +198,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         quality: &options.quality,
         aspect_ratio: &options.aspect_ratio,
         hook_title: &options.hook_title,
-        face_tracking: options.face_tracking,
+        // Supplied/generated speaker labels are only useful when speaker-aware face matching is active.
+        face_tracking: options.face_tracking || !speaker_segments.is_empty(),
         speaker_segments: &speaker_segments,
     };
     for (index, candidate) in selected.iter().enumerate() {
