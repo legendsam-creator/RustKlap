@@ -14,7 +14,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
 - Local feedback ranker: mark clips useful or not useful; after at least two examples of each, a small keyword model adjusts future selections. Feedback stores sorted, normalized keywords only, not transcript sentences.
 - FFmpeg MP4 rendering in 9:16, 1:1, 4:5 or 16:9 layouts, with lightweight and standard resolution profiles.
-- Word-by-word karaoke-style subtitle emphasis in three themes: classic, punchy and clean.
+- Word-by-word karaoke-style subtitle emphasis in five themes: classic, punchy, clean, pop (animated scale bounce) and typewriter (progressive word reveal). English and Kiswahili Unicode captions are rendered from supplied or transcribed SRT cues.
 - Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
@@ -53,7 +53,17 @@ RustKlap can consume timestamped speaker segments from a local diarization tool 
 }
 ```
 
-Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file; it does not yet generate diarization labels itself.
+Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file; it does not run a diarization model by default. An optional external engine can generate the same file format without adding ML libraries or model weights to the RustKlap package.
+
+## Optional external diarization engine
+
+Install a diarization engine separately and pass its executable path with --diarization-engine (or set RUSTKLAP_DIARIZATION_ENGINE). RustKlap invokes it without a shell:
+
+```sh
+ENGINE --input video.mp4 --output diarization.generated.json --format rustklap-json
+```
+
+The engine must write UTF-8 JSON using the segments schema shown above. RustKlap validates timestamps and speaker labels before use. The process has a 30-minute default timeout, configurable with RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS (bounded to 30 seconds–2 hours); stderr is saved to diarization-engine.log. Supply either --diarization or --diarization-engine, not both. No ML runtime, Python environment, model weights or external engine is included in the lightweight installation. The browser studio exposes an optional executable-path field for this adapter.
 
 ## Requirements
 

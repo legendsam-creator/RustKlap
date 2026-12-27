@@ -344,6 +344,13 @@ fn handle_connection(
                 .get("scene_aware")
                 .map(|value| value == "true")
                 .unwrap_or(false);
+            let diarization_engine = params.get("diarization_engine").map(String::as_str).unwrap_or("").trim();
+            if diarization_engine.chars().count() > 1024 {
+                let _ = fs::remove_file(&input_path);
+                let _ = fs::remove_dir_all(&output_dir);
+                write_json(&mut reader, 400, "{\"error\":\"Diarization engine path is too long\"}")?;
+                return Ok(());
+            }
             let language = params.get("language").map(String::as_str).unwrap_or("en");
             let hook_title = params
                 .get("hook_title")
@@ -411,6 +418,9 @@ fn handle_connection(
             }
             if face_tracking {
                 command.arg("--face-tracking");
+            }
+            if !diarization_engine.is_empty() {
+                command.arg("--diarization-engine").arg(diarization_engine);
             }
             if scene_aware {
                 command.arg("--scene-aware");
@@ -515,8 +525,8 @@ fn handle_connection(
                 .get("caption_style")
                 .map(String::as_str)
                 .unwrap_or("classic");
-            if !matches!(caption_style, "classic" | "punchy" | "clean") {
-                write_json(&mut reader, 400, "{\"error\":\"Caption style must be classic, punchy or clean\"}")?;
+            if !matches!(caption_style, "classic" | "punchy" | "clean" | "pop" | "typewriter") {
+                write_json(&mut reader, 400, "{\"error\":\"Caption style must be classic, punchy, clean, pop or typewriter\"}")?;
                 return Ok(());
             }
             let aspect_ratio = params
