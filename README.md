@@ -8,7 +8,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Loopback-only browser studio at `http://127.0.0.1:8787`.
 - Sequential batch upload of multiple videos.
 - Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
-- Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
+- Optional SRT transcript upload or local whisper.cpp transcription. The Windows release bundles the CPU runtime and provides a first-run, SHA-256-verified download of the multilingual tiny model (English/Kiswahili); no separate Whisper application installation is needed.
 - Transcript-window highlight ranking and non-overlapping clip selection, with a bounded FFmpeg silence/activity signal in ranking; this is not speech recognition, emotion detection or speaker diarization.
 - Optional scene-aware clip-edge snapping using a 2 fps FFmpeg scene scan; it keeps the requested duration range and falls back to transcript timing if the scan fails.
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
@@ -35,12 +35,12 @@ This is a functional local-first editing prototype, not yet a feature-complete K
 
 - First-release interface languages: English and Kiswahili (Swahili).
 - The explainable highlight scorer evaluates temporal story structure and source-specific vocabulary, and includes English and common Kiswahili patterns; it remains heuristic, not semantic AI.
-- Local Whisper transcription accepts `--language en` or `--language sw`; English is the default.
-- Kiswahili transcription requires a multilingual whisper.cpp model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili.
+- Local Whisper transcription accepts `--language en` or `--language sw`; English is the default. The Windows ZIP bundles a pinned CPU-only whisper.cpp runtime. Its launcher offers to download the multilingual tiny model (about 78 MB) and verifies its SHA-256 before use. The model is stored in `models/ggml-tiny.bin`; the studio pre-fills this path.
+- Kiswahili transcription requires a multilingual Whisper model. English-only models such as `ggml-base.en.bin` cannot transcribe Kiswahili. The managed Windows model is multilingual and supports both English and Kiswahili.
 - Uploaded SRT files are used as provided. RustKlap does not translate speech or captions between languages.
 - Other interface and transcription languages are deliberately deferred until the English/Kiswahili experience is complete and validated.
 
-## Audio diarization input (experimental)
+## Windows first-run setup\n\nExtract the release ZIP and double-click `run-rustklap-studio.bat`. FFmpeg, FFprobe and the CPU whisper.cpp runtime are bundled. On first launch, choose **Yes** to download the multilingual tiny model (approximately 78 MB); its SHA-256 is checked before the file is installed. Choose **No** to skip speech recognition and upload an SRT transcript instead. The model is optional and remains on the computer. Larger models are not installed automatically because they require more memory.\n\nThe Windows speech runtime is built from the pinned upstream `whisper.cpp` b5907 CPU release; third-party license notices are in `Whisper-Licenses`. Model weights are from the MIT-licensed `ggerganov/whisper.cpp` repository.\n\n## Audio diarization input (experimental)
 
 RustKlap can consume timestamped speaker segments from a local diarization tool and align them with visible face tracks. Provide `--diarization speakers.json` together with `--speaker-aware`. The JSON format is:
 
