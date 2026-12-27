@@ -26,7 +26,9 @@ $embeddingHash = "1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e
 
 function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$ExpectedHash) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
-    Invoke-WebRequest -Uri $Url -OutFile $Path
+    Write-Host "Downloading $([System.IO.Path]::GetFileName($Path)) with SHA-256 verification..."
+    & curl.exe -fL --retry 3 --retry-delay 2 --progress-bar --output $Path $Url
+    if ($LASTEXITCODE -ne 0) { throw "Download failed for $Url (curl exit $LASTEXITCODE)" }
     $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $ExpectedHash.ToLowerInvariant()) { throw "SHA-256 mismatch for $Url. Got $actual" }
     return $Path
@@ -91,7 +93,29 @@ Get-VerifiedDownload $embeddingUrl (Join-Path $diarizationDir $embeddingName) $e
 $diarizationLicenses = Join-Path $stage "Diarization-Licenses"
 New-Item -ItemType Directory -Force -Path $diarizationLicenses | Out-Null
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/master/LICENSE" -OutFile (Join-Path $diarizationLicenses "SHERPA-ONNX-LICENSE")
-Invoke-WebRequest -Uri "https://opensource.org/license/mit" -OutFile (Join-Path $diarizationLicenses "PYANNOTE-SEGMENTATION-LICENSE")
+@"
+MIT License
+
+Copyright (c) 2023 CNRS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"@ | Set-Content -Encoding UTF8 (Join-Path $diarizationLicenses "PYANNOTE-SEGMENTATION-LICENSE")
 Invoke-WebRequest -Uri "https://www.apache.org/licenses/LICENSE-2.0.txt" -OutFile (Join-Path $diarizationLicenses "3D-SPEAKER-APACHE-2.0.txt")
 
 @"
@@ -134,4 +158,50 @@ $exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $stage "RustKlap.exe"))
 if ($exeBytes[0] -ne 0x4D -or $exeBytes[1] -ne 0x5A) { throw "RustKlap.exe is not a Windows PE executable" }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $package -CompressionLevel Optimal -Force
 if (-not (Test-Path $package -PathType Leaf)) { throw "Release ZIP was not created" }
+
+# Re-open the exact ZIP that will be distributed and validate its payload.
+$verifyDir = Join-Path $dist "native-zip-verification"
+Remove-Item -Recurse -Force $verifyDir -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
+Expand-Archive -LiteralPath $package -DestinationPath $verifyDir -Force
+$requiredInZip = @(
+    "RustKlap.exe",
+    "run-rustklap-studio.bat",
+    "check-prerequisites.ps1",
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "speech-runtime\\whisper-cli.exe",
+    "models\\ggml-tiny.bin",
+    "models\\diarization\\model.int8.onnx",
+    "models\\diarization\\$embeddingName",
+    "FFmpeg-Licenses\\COPYING.LGPLv2.1",
+    "Whisper-Licenses\\LICENSE",
+    "Diarization-Licenses\\SHERPA-ONNX-LICENSE",
+    "Diarization-Licenses\\PYANNOTE-SEGMENTATION-LICENSE",
+    "Diarization-Licenses\\3D-SPEAKER-APACHE-2.0.txt"
+)
+foreach ($required in $requiredInZip) {
+    if (-not (Test-Path (Join-Path $verifyDir $required) -PathType Leaf)) { throw "ZIP verification failed; missing $required" }
+}
+foreach ($asset in @(
+    @{ Path = "models\\ggml-tiny.bin"; Hash = $whisperModelHash },
+    @{ Path = "models\\diarization\\model.int8.onnx"; Hash = $segmentationModelHash },
+    @{ Path = "models\\diarization\\$embeddingName"; Hash = $embeddingHash }
+)) {
+    $actual = (Get-FileHash -Path (Join-Path $verifyDir $asset.Path) -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $asset.Hash.ToLowerInvariant()) { throw "ZIP model checksum mismatch for $($asset.Path): $actual" }
+}
+$zipExe = Join-Path $verifyDir "RustKlap.exe"
+$exeBytes = [System.IO.File]::ReadAllBytes($zipExe)
+if ($exeBytes[0] -ne 0x4D -or $exeBytes[1] -ne 0x5A) { throw "ZIP RustKlap.exe is not a Windows PE executable" }
+$ffmpegDlls = @(Get-ChildItem -Path $verifyDir -Filter "*.dll" -File)
+$speechDlls = @(Get-ChildItem -Path (Join-Path $verifyDir "speech-runtime") -Filter "*.dll" -File)
+if ($ffmpegDlls.Count -eq 0) { throw "ZIP is missing FFmpeg runtime DLLs" }
+if ($speechDlls.Count -eq 0) { throw "ZIP is missing whisper.cpp runtime DLLs" }
+$firstLicenseLine = Get-Content -Path (Join-Path $verifyDir "Diarization-Licenses\\PYANNOTE-SEGMENTATION-LICENSE") -TotalCount 1
+if ($firstLicenseLine -notmatch "^MIT License") { throw "pyannote license file is not plain-text MIT license content" }
+$help = & $zipExe --help 2>&1
+if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch "diarization-auto") { throw "Packaged RustKlap executable failed CLI self-test" }
+Write-Host "ZIP verification passed: runtimes, DLLs, all model hashes, license files, and packaged CLI."
+Remove-Item -Recurse -Force $verifyDir
 Write-Host "Created $package ($([math]::Round((Get-Item $package).Length / 1MB, 1)) MiB)"

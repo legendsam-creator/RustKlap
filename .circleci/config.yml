@@ -99,6 +99,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Native Windows MSVC build or tests failed" }
       - run:
           name: Package self-contained Windows release
+          no_output_timeout: 30m
           command: |
             $ErrorActionPreference = "Stop"
             $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
