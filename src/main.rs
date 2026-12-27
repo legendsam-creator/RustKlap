@@ -1426,7 +1426,7 @@ mod caption_tests {
     }
     #[test]
     fn parses_silence_ranges_and_scores_audio_activity() {
-        let log = "[silencedetect] silence_start: 1.000\\n[silencedetect] silence_end: 3.000 | silence_duration: 2.000\\n[silencedetect] silence_start: 8.000";
+        let log = "[silencedetect] silence_start: 1.000\n[silencedetect] silence_end: 3.000 | silence_duration: 2.000\n[silencedetect] silence_start: 8.000";
         let ranges = parse_silence_ranges(log, 10.0);
         assert_eq!(ranges, vec![(1.0, 3.0), (8.0, 10.0)]);
         assert!((audio_activity_ratio(0.0, 10.0, &ranges) - 0.6).abs() < 0.001);
