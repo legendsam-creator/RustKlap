@@ -111,9 +111,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         None => {
             let model = options
                 .whisper_model
-                .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from));
+                .or_else(|| env::var_os("RUSTKLAP_WHISPER_MODEL").map(PathBuf::from))
+                .or_else(default_whisper_model);
             let Some(model_path) = model else {
-                return Err("No transcript supplied. Provide --transcript video.srt, or set --whisper-model / RUSTKLAP_WHISPER_MODEL to enable local Whisper transcription.".into());
+                return Err("No transcript or speech model found. On Windows, run the packaged launcher once to install the verified multilingual model, or provide --whisper-model / RUSTKLAP_WHISPER_MODEL.".into());
             };
             transcribe(&input, &output, &model_path, &options.language)?
         }
@@ -575,6 +576,21 @@ fn check_binary(binary: &str) -> Result<(), Box<dyn Error>> {
     }
 }
 
+fn bundled_whisper_cli() -> PathBuf {
+    let executable_name = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
+    env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|parent| parent.join("speech-runtime").join(executable_name)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("whisper-cli"))
+}
+
+fn default_whisper_model() -> Option<PathBuf> {
+    let executable = env::current_exe().ok()?;
+    let model = executable.parent()?.join("models").join("ggml-tiny.bin");
+    model.is_file().then_some(model)
+}
+
 fn check_dependencies() -> Result<(), Box<dyn Error>> {
     for binary in ["ffmpeg", "ffprobe"] {
         match Command::new(binary).arg("-version").output() {
@@ -582,7 +598,8 @@ fn check_dependencies() -> Result<(), Box<dyn Error>> {
             _ => println!("[MISSING] {binary} — install FFmpeg and add it to PATH"),
         }
     }
-    match Command::new("whisper-cli")
+    let whisper_cli = bundled_whisper_cli();
+    match Command::new(&whisper_cli)
         .arg("--help")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -590,7 +607,7 @@ fn check_dependencies() -> Result<(), Box<dyn Error>> {
     {
         Ok(_) => println!("[OK] whisper-cli (optional; requires a compatible model file)"),
         Err(_) => {
-            println!("[OPTIONAL] whisper-cli not found; use an existing SRT transcript instead")
+            println!("[OPTIONAL] {} not found; use an existing SRT transcript instead", whisper_cli.display())
         }
     }
     Ok(())
@@ -628,7 +645,15 @@ fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Resu
     if !model.is_file() {
         return Err(format!("Whisper model file does not exist: {}", model.display()).into());
     }
-    check_binary("whisper-cli")?;
+    let whisper_cli = bundled_whisper_cli();
+    let runtime_check = Command::new(&whisper_cli)
+        .arg("--help")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if runtime_check.is_err() {
+        return Err(format!("Whisper runtime was not found at {} or on PATH.", whisper_cli.display()).into());
+    }
 
     let wav_path = output.join("rustklap-audio-16k.wav");
     let audio = Command::new("ffmpeg")
@@ -646,7 +671,7 @@ fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Resu
     }
 
     let base = output.join("rustklap-transcript");
-    let result = Command::new("whisper-cli")
+    let result = Command::new(&whisper_cli)
         .arg("-m")
         .arg(model)
         .arg("-l")
