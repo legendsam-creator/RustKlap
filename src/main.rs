@@ -1383,7 +1383,7 @@ USAGE:
 OPTIONS:
   --out <folder>              Output folder (default: rustklap-output)
   --transcript <file.srt>     Use an existing subtitle transcript
-  --whisper-model <model>     Transcribe locally with whisper.cpp (optional)
+  --whisper-model <model>     Optional; packaged Windows builds auto-detect the installed model
   --language <en|sw>          Whisper language: English (default) or Kiswahili
   --count <n>                 Number of clips (default: 5, max: 30)
   --min-seconds <n>           Minimum clip length (default: 25)
@@ -1408,7 +1408,7 @@ EXAMPLE:
   rustklap "hotuba.mp4" --whisper-model "models/ggml-base.bin" --language sw --out "clips"
 
 REQUIREMENTS:
-  FFmpeg + ffprobe on PATH. whisper-cli and a compatible model are optional.
+  FFmpeg + ffprobe on PATH. Packaged Windows builds discover their bundled whisper-cli and models/ggml-tiny.bin automatically.
 
 NOTES:
   Selection uses transcript heuristics, not a trained recommendation model.
