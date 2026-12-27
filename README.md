@@ -9,7 +9,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Sequential batch upload of multiple videos.
 - Direct-to-disk video upload streaming; source video and transcript are removed from temporary input storage after each render.
 - Optional SRT transcript upload or local whisper.cpp transcription using an installed model.
-- Transcript-window highlight ranking and non-overlapping clip selection.
+- Transcript-window highlight ranking and non-overlapping clip selection, with a bounded FFmpeg silence/activity signal in ranking; this is not speech recognition, emotion detection or speaker diarization.
 - Optional scene-aware clip-edge snapping using a 2 fps FFmpeg scene scan; it keeps the requested duration range and falls back to transcript timing if the scan fails.
 - Optional topic prompt that boosts clips containing matching transcript keywords (transparent lexical matching, not semantic AI).
 - Local feedback ranker: mark clips useful or not useful; after at least two examples of each, a small keyword model adjusts future selections. Feedback stores sorted, normalized keywords only, not transcript sentences.
@@ -29,7 +29,7 @@ All media processing is local. The Rust application uses the small pure-Rust `rs
 
 ## Current limitations
 
-This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, and source-specific vocabulary, alongside English/Kiswahili signals and local feedback. It remains an explainable transcript heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion; it is not audio speaker diarization, voice identity recognition, or a guarantee of the correct speaker. Real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
+This is a functional local-first editing prototype, not yet a feature-complete Klap replacement. Highlight ranking now evaluates the timing of a hook, development/pivot and payoff, transcript continuity, cut boundaries, source-specific vocabulary, English/Kiswahili signals and local feedback. A low-cost FFmpeg silence scan adds a bounded audio-activity signal; background music and sound effects can still influence it, so it is not semantic audio understanding. The ranker remains an explainable heuristic, not a trained semantic model, and cannot guarantee viral performance. Optional scene-aware snapping is a low-rate cut detector, not full scene understanding. Speaker-aware reframing is an experimental visual estimate based on subtitle timing and mouth-region motion; it is not audio speaker diarization, voice identity recognition, or a guarantee of the correct speaker. Real multi-person footage is still required to validate accuracy. Sequence export requires matching dimensions and audio layout; crossfades re-encode and require an FFmpeg build with libx264. Social publishing/scheduling and post-performance analytics are not included.
 
 ## Language support
 

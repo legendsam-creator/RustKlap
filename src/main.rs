@@ -128,6 +128,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         &options.prompt,
         &feedback,
     );
+    match detect_silence_ranges(&input, duration) {
+        Ok(silences) if !silences.is_empty() => {
+            ranked = apply_audio_activity_scores(ranked, &silences);
+            println!("Audio activity analysis applied to highlight ranking.");
+        }
+        Ok(_) => println!("Audio activity analysis found no sustained silence."),
+        Err(error) => eprintln!("Audio activity analysis unavailable ({error}); retaining transcript ranking."),
+    }
     if options.scene_aware {
         match detect_scene_boundaries(&input) {
             Ok(boundaries) => {
@@ -224,6 +232,78 @@ fn parse_scene_times(log: &str) -> Vec<f64> {
     times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     times.dedup_by(|a, b| (*a - *b).abs() < 0.1);
     times
+}
+
+/// Return silence intervals from FFmpeg's low-cost audio energy scan.
+/// This measures activity only; it does not identify speech, emotion, or speaker identity.
+fn detect_silence_ranges(input: &Path, media_duration: f64) -> Result<Vec<(f64, f64)>, Box<dyn Error>> {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-i"])
+        .arg(input)
+        .args(["-vn", "-af", "silencedetect=noise=-42dB:d=0.35", "-f", "null", "-"])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "FFmpeg audio scan failed: {}",
+            String::from_utf8_lossy(&output.stderr).chars().take(500).collect::<String>()
+        ).into());
+    }
+    Ok(parse_silence_ranges(&String::from_utf8_lossy(&output.stderr), media_duration))
+}
+
+fn parse_silence_ranges(log: &str, media_duration: f64) -> Vec<(f64, f64)> {
+    let mut ranges = Vec::new();
+    let mut open_start = None;
+    for line in log.lines() {
+        if let Some(value) = line.split("silence_start:").nth(1) {
+            let token = value.split_whitespace().next().unwrap_or("");
+            if let Ok(start) = token.parse::<f64>() {
+                if start.is_finite() && start >= 0.0 {
+                    open_start = Some(start);
+                }
+            }
+        }
+        if let Some(value) = line.split("silence_end:").nth(1) {
+            let token = value.split_whitespace().next().unwrap_or("");
+            if let (Some(start), Ok(end)) = (open_start.take(), token.parse::<f64>()) {
+                if end.is_finite() && end > start {
+                    ranges.push((start, end.min(media_duration)));
+                }
+            }
+        }
+    }
+    if let Some(start) = open_start {
+        if media_duration.is_finite() && media_duration > start {
+            ranges.push((start, media_duration));
+        }
+    }
+    ranges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    ranges
+}
+
+fn audio_activity_ratio(start: f64, end: f64, silences: &[(f64, f64)]) -> f64 {
+    let duration = end - start;
+    if !duration.is_finite() || duration <= 0.0 {
+        return 0.0;
+    }
+    let silent_seconds = silences.iter().map(|(silence_start, silence_end)| {
+        (silence_end.min(end) - silence_start.max(start)).max(0.0)
+    }).sum::<f64>().min(duration);
+    (1.0 - silent_seconds / duration).clamp(0.0, 1.0)
+}
+
+fn apply_audio_activity_scores(
+    mut candidates: Vec<Candidate>,
+    silences: &[(f64, f64)],
+) -> Vec<Candidate> {
+    for candidate in &mut candidates {
+        let activity = audio_activity_ratio(candidate.start, candidate.end, silences);
+        candidate.score += ((activity - 0.55) * 6.0).clamp(-3.0, 3.0);
+    }
+    candidates.sort_by(|a, b| {
+        b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    candidates
 }
 
 fn snap_candidates_to_scene_boundaries(
@@ -1344,5 +1424,26 @@ mod caption_tests {
         let without_title = build_ass(&cues, 0.0, 4.0, "punchy", 1080, 1920, "");
         assert!(!without_title.contains("Dialogue: 1,"));
     }
+    #[test]
+    fn parses_silence_ranges_and_scores_audio_activity() {
+        let log = "[silencedetect] silence_start: 1.000\\n[silencedetect] silence_end: 3.000 | silence_duration: 2.000\\n[silencedetect] silence_start: 8.000";
+        let ranges = parse_silence_ranges(log, 10.0);
+        assert_eq!(ranges, vec![(1.0, 3.0), (8.0, 10.0)]);
+        assert!((audio_activity_ratio(0.0, 10.0, &ranges) - 0.6).abs() < 0.001);
+        assert!(audio_activity_ratio(1.0, 3.0, &ranges).abs() < 0.001);
+    }
+
+    #[test]
+    fn audio_activity_adjustment_is_bounded_and_reorders_equal_candidates() {
+        let candidates = vec![
+            Candidate { start: 0.0, end: 10.0, score: 20.0, excerpt: "active".into() },
+            Candidate { start: 10.0, end: 20.0, score: 20.0, excerpt: "silent".into() },
+        ];
+        let ranked = apply_audio_activity_scores(candidates, &[(10.0, 20.0)]);
+        assert!(ranked[0].score > ranked[1].score);
+        assert!((ranked[0].score - 20.0).abs() <= 3.0);
+        assert!((ranked[1].score - 20.0).abs() <= 3.0);
+    }
+
 }
 
