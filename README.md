@@ -68,7 +68,7 @@ For builds without the native diarization feature, an optional external engine c
 ENGINE --input video.mp4 --output diarization.generated.json --format rustklap-json
 ```
 
-The engine must write UTF-8 JSON using the segments schema shown above. RustKlap validates timestamps and speaker labels before use. The process has a 30-minute default timeout, configurable with RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS (bounded to 30 seconds–2 hours); stderr is saved to diarization-engine.log. Supply either --diarization or --diarization-engine, not both. The native Windows package bundles the inference runtime and its model weights; no Python environment or separate engine installation is required. The browser studio exposes the built-in diarization option and retains the executable-path field for advanced adapters.
+The engine must write UTF-8 JSON using the segments schema shown above. RustKlap validates timestamps and speaker labels before use. The process has a 30-minute default timeout, configurable with RUSTKLAP_DIARIZATION_TIMEOUT_SECONDS (bounded to 30 seconds–2 hours); stderr is saved to diarization-engine.log. Supply either --diarization or --diarization-engine, not both. The native Windows release job builds the sherpa-onnx runtime into RustKlap and packages its diarization model weights; no Python environment or separate engine installation is required. The browser studio exposes the built-in diarization option and retains the executable-path field for advanced adapters.
 
 ## Requirements
 

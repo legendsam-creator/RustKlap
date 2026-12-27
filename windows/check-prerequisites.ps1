@@ -32,9 +32,10 @@ if (Test-Path $whisperPath -PathType Leaf) {
 
 $modelPath = Join-Path $PSScriptRoot "models\ggml-tiny.bin"
 if (Test-Path $modelPath -PathType Leaf) {
-    Write-Host "[OK] Managed multilingual speech model found." -ForegroundColor Green
+    Write-Host "[OK] Bundled multilingual speech model found." -ForegroundColor Green
 } else {
-    Write-Host "[SETUP] The launcher can download the multilingual English/Kiswahili model on first run." -ForegroundColor DarkYellow
+    Write-Host "[MISSING] Bundled multilingual speech model is missing. Re-extract the complete RustKlap release ZIP." -ForegroundColor Red
+    $missing += "models/ggml-tiny.bin"
 }
 
 if ($missing.Count -gt 0) {
