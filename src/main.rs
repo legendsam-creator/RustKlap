@@ -1647,7 +1647,7 @@ mod caption_tests {
         let mut assignments = std::collections::HashMap::new();
         let original = [(11, 12.0), (22, 3.0)];
         for _ in 0..3 {
-            stable_speaker_face_id(&mut assignments, "speaker_0", &original, 2.8);
+            let _ = stable_speaker_face_id(&mut assignments, "speaker_0", &original, 2.8);
         }
         let changed = [(22, 14.0), (11, 1.0)];
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &changed, 2.8), None);
@@ -1661,8 +1661,8 @@ mod caption_tests {
         let face_a = [(11, 12.0), (22, 3.0)];
         let face_b = [(22, 12.0), (11, 3.0)];
         for _ in 0..3 {
-            stable_speaker_face_id(&mut assignments, "speaker_0", &face_a, 2.8);
-            stable_speaker_face_id(&mut assignments, "speaker_1", &face_b, 2.8);
+            let _ = stable_speaker_face_id(&mut assignments, "speaker_0", &face_a, 2.8);
+            let _ = stable_speaker_face_id(&mut assignments, "speaker_1", &face_b, 2.8);
         }
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &face_a, 2.8), Some(11));
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_1", &face_b, 2.8), Some(22));
