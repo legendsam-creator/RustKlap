@@ -1,6 +1,7 @@
 @echo off
 setlocal
-set "PATH=%~dp0;%PATH%"
+cd /d "%~dp0"
+set "PATH=%~dp0speech-runtime;%~dp0;%PATH%"
 set "APP=%~dp0RustKlap.exe"
 if not exist "%APP%" set "APP=%~dp0..\target\release\rustklap.exe"
 if not exist "%APP%" (
@@ -14,9 +15,16 @@ echo Checking required media tools...
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-prerequisites.ps1"
 if errorlevel 1 (
   echo.
-  echo RustKlap cannot start until FFmpeg and FFprobe are installed and on PATH.
+  echo RustKlap cannot start until FFmpeg and FFprobe are available.
   pause
   exit /b 1
+)
+if exist "%~dp0speech-runtime\whisper-cli.exe" (
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-speech-model.ps1"
+  if errorlevel 1 (
+    echo.
+    echo Speech setup was not completed. You can still use uploaded SRT transcripts.
+  )
 )
 echo Starting RustKlap Studio at http://127.0.0.1:8787
 echo Keep the RustKlap server window open while using the studio.
