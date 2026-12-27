@@ -18,16 +18,28 @@ foreach ($tool in @("ffmpeg", "ffprobe")) {
     }
 }
 
-$whisper = Get-Command "whisper-cli" -ErrorAction SilentlyContinue
-if ($whisper) {
-    Write-Host "[OPTIONAL OK] whisper-cli -> $($whisper.Source)" -ForegroundColor Green
+$whisperPath = Join-Path $PSScriptRoot "speech-runtime\whisper-cli.exe"
+if (Test-Path $whisperPath -PathType Leaf) {
+    Write-Host "[OK] whisper.cpp CPU runtime -> $whisperPath (bundled)" -ForegroundColor Green
 } else {
-    Write-Host "[OPTIONAL] whisper-cli not found; provide an existing SRT transcript or install whisper.cpp for local transcription." -ForegroundColor DarkYellow
+    $whisper = Get-Command "whisper-cli" -ErrorAction SilentlyContinue
+    if ($whisper) {
+        Write-Host "[OPTIONAL OK] whisper-cli -> $($whisper.Source) (PATH)" -ForegroundColor Green
+    } else {
+        Write-Host "[OPTIONAL] Speech runtime not found. SRT transcript uploads remain available." -ForegroundColor DarkYellow
+    }
+}
+
+$modelPath = Join-Path $PSScriptRoot "models\ggml-tiny.bin"
+if (Test-Path $modelPath -PathType Leaf) {
+    Write-Host "[OK] Managed multilingual speech model found." -ForegroundColor Green
+} else {
+    Write-Host "[SETUP] The launcher can download the multilingual English/Kiswahili model on first run." -ForegroundColor DarkYellow
 }
 
 if ($missing.Count -gt 0) {
     Write-Host ""
-    Write-Host "Install FFmpeg for Windows, or restore ffmpeg.exe and ffprobe.exe beside the RustKlap launcher." -ForegroundColor Yellow
+    Write-Host "Required media tools are missing. Restore the bundled FFmpeg files or install FFmpeg." -ForegroundColor Yellow
     exit 1
 }
 
