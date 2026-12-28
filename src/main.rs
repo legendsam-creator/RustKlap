@@ -1076,6 +1076,10 @@ fn face_tracking_crop_expression(
     let mut previous_speaker: Option<u32> = None;
     let mut confident_speaker_samples = 0usize;
     let mut speaker_switches = 0usize;
+    let mut dialogue_active_frames = 0usize;
+    let mut face_observations_total = 0usize;
+    let mut eligible_motion_samples = 0usize;
+    let mut max_mouth_motion = 0.0f64;
     let mut speaker_face_assignments: HashMap<String, SpeakerFaceAssignment> = HashMap::new();
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
@@ -1097,11 +1101,15 @@ fn face_tracking_crop_expression(
             diarized_speaker.is_some()
         };
 
+        if dialogue_active {
+            dialogue_active_frames += 1;
+        }
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
         let mut frame_faces = Vec::new();
 
         for face in tracked {
+            face_observations_total += 1;
             let area = face.rect.area();
             if area < 400 || face.rect.w < 24 || face.rect.h < 24 {
                 continue;
@@ -1122,6 +1130,10 @@ fn face_tracking_crop_expression(
                 })
                 .unwrap_or(0.0);
 
+            max_mouth_motion = max_mouth_motion.max(motion);
+            if dialogue_active && motion >= MIN_MOUTH_MOTION {
+                eligible_motion_samples += 1;
+            }
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
@@ -1224,6 +1236,11 @@ fn face_tracking_crop_expression(
         return Ok(None);
     };
 
+    eprintln!(
+        "[speaker-framing] Diagnostics clip {index:02}: frames={}, dialogue_active_frames={}, face_observations={}, motion_samples_over_threshold={}, max_mouth_motion={:.3}, confident_speaker_samples={}.",
+        frames.len(), dialogue_active_frames, face_observations_total,
+        eligible_motion_samples, max_mouth_motion, confident_speaker_samples
+    );
     let using_speaker_path = confident_speaker_samples >= 3;
     let mut observations = if using_speaker_path {
         crop_path
