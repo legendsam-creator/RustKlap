@@ -73,6 +73,9 @@ jobs:
       - name: Run real AMI audiovisual speaker-face smoke
         run: bash scripts/ami-av-benchmark.sh
 
+      - name: Run four-participant AMI speaker-face benchmark
+        run: bash scripts/ami-multiperson-benchmark.sh
+
       - name: Upload benchmark diagnostics and rendered sample
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,6 +87,11 @@ jobs:
             dist/ami-av-benchmark/rustklap-speaker-face.log
             dist/ami-av-benchmark/benchmark-result.txt
             dist/ami-av-benchmark/rustklap-output/clip_01.mp4
+            dist/ami-multiperson-benchmark/*.json
+            dist/ami-multiperson-benchmark/*.srt
+            dist/ami-multiperson-benchmark/*.log
+            dist/ami-multiperson-benchmark/benchmark-result.txt
+            dist/ami-multiperson-benchmark/rustklap-output/clip_01.mp4
           if-no-files-found: warn
           retention-days: 7
           compression-level: 1
