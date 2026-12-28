@@ -10,6 +10,7 @@ AUDIO="${WORK}/ES2010a.Headset-0.wav"
 DIARIZATION="${WORK}/speakers.json"
 SRT="${WORK}/speech-activity.srt"
 OUTPUT="${WORK}/rustklap-output"
+PAIRED_VIDEO="${WORK}/ES2010a.Closeup4-with-headset0.mp4"
 LOG="${WORK}/rustklap-speaker-face.log"
 
 mkdir -p "$WORK"
@@ -43,6 +44,18 @@ if abs(v - a) > 2.0:
     raise SystemExit(f"AMI stream duration mismatch exceeds 2s: video={v:.3f}s audio={a:.3f}s")
 print(f"AMI AV inputs verified: video={v:.3f}s audio={a:.3f}s")
 PY
+
+# The original AVI is video-only. Mux the channel-matched headset WAV into a
+# temporary audiovisual input so RustKlap's own FFmpeg audio scan and render
+# path receive the same synchronized audio used for diarization.
+ffmpeg -hide_banner -loglevel error -y -i "$VIDEO" -i "$AUDIO" \
+  -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 128k -shortest "$PAIRED_VIDEO"
+paired_streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$PAIRED_VIDEO" | sort | tr '\\n' ' ')"
+if [[ "$paired_streams" != *audio* || "$paired_streams" != *video* ]]; then
+  echo "Paired audiovisual input is missing an audio or video stream: $paired_streams"
+  exit 1
+fi
+echo "Explicit AV pairing verified: $PAIRED_VIDEO ($paired_streams)"
 
 echo "Running RustKlap native diarization on the real AMI headset recording..."
 RUSTKLAP_DIARIZATION_MODEL_DIR="${ROOT}/dist/native-models/models/diarization" \
@@ -79,7 +92,7 @@ PY
 echo "Running the actual RustKlap speaker-aware video path..."
 set +e
 RUSTKLAP_DIARIZATION_MODEL_DIR="${ROOT}/dist/native-models/models/diarization" \
-  "$BIN" "$VIDEO" --transcript "$SRT" --diarization "$DIARIZATION" \
+  "$BIN" "$PAIRED_VIDEO" --transcript "$SRT" --diarization "$DIARIZATION" \
   --speaker-aware --count 1 --min-seconds 25 --max-seconds 25 \
   --quality light --aspect-ratio 16:9 --out "$OUTPUT" 2>&1 | tee "$LOG"
 status=${PIPESTATUS[0]}
