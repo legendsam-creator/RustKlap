@@ -23,16 +23,6 @@ jobs:
       - name: Check out RustKlap
         uses: actions/checkout@v4
 
-      - name: Install lightweight media/build dependencies
-        run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
-
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          rustup default 1.100.1
-
       - name: Prepare pinned native diarization models
         shell: bash
         run: |
