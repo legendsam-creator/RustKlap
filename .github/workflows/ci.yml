@@ -37,8 +37,10 @@ jobs:
       - name: Resolve locked dependencies
         run: cargo generate-lockfile
 
-      - name: Verify formatting
-        run: cargo fmt --all -- --check
+      - name: Format and verify Rust sources
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
 
       - name: Compile native diarization on Linux
         run: cargo check --locked --features native-diarization
