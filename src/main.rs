@@ -1079,6 +1079,19 @@ fn face_tracking_crop_expression(
     let mut speaker_switches = 0usize;
     let mut dialogue_active_frames = 0usize;
     let mut face_observations_total = 0usize;
+    let mut usable_face_observations = 0usize;
+    let mut size_rejected_observations = 0usize;
+    let mut frames_with_faces = 0usize;
+    let mut frames_without_faces = 0usize;
+    let mut frames_with_motion_candidates = 0usize;
+    let mut ambiguous_motion_frames = 0usize;
+    let mut assignment_pending_frames = 0usize;
+    let mut assignment_retained_frames = 0usize;
+    let mut assignment_new_frames = 0usize;
+    let mut overlapping_speech_frames = 0usize;
+    let mut speaker_label_changes = 0usize;
+    let mut distinct_speaker_labels = std::collections::HashSet::new();
+    let mut previous_diarized_label: Option<String> = None;
     let mut eligible_motion_samples = 0usize;
     let mut max_mouth_motion = 0.0f64;
     let mut identity_votes: HashMap<String, HashMap<&'static str, usize>> = HashMap::new();
@@ -1095,6 +1108,21 @@ fn face_tracking_crop_expression(
         // Transcript timing acts as a lightweight speech-activity window.
         // It does not prove that the visible person is speaking.
         let diarized_speaker = speaker_at_time(speaker_segments, media_timestamp);
+        let active_speakers = speaker_segments
+            .iter()
+            .filter(|segment| segment.start <= media_timestamp && media_timestamp < segment.end)
+            .map(|segment| segment.speaker.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if active_speakers.len() > 1 {
+            overlapping_speech_frames += 1;
+        }
+        if let Some(label) = diarized_speaker {
+            if previous_diarized_label.as_deref().is_some_and(|previous| previous != label) {
+                speaker_label_changes += 1;
+            }
+            previous_diarized_label = Some(label.to_string());
+            distinct_speaker_labels.insert(label.to_string());
+        }
         let dialogue_active = if speaker_segments.is_empty() {
             cues.iter().any(|cue| {
                 cue.start <= media_timestamp + 0.18 && cue.end >= media_timestamp - 0.18
@@ -1114,8 +1142,10 @@ fn face_tracking_crop_expression(
             face_observations_total += 1;
             let area = face.rect.area();
             if area < 400 || face.rect.w < 24 || face.rect.h < 24 {
+                size_rejected_observations += 1;
                 continue;
             }
+            usable_face_observations += 1;
             let center = face.rect.center().0 as f64 / frame.width() as f64;
             let mouth = face_region_signature(&frame, &face.rect, 0.56, 0.88, 8, 4);
             let control = face_region_signature(&frame, &face.rect, 0.24, 0.48, 8, 3);
@@ -1150,8 +1180,10 @@ fn face_tracking_crop_expression(
         }
 
         if frame_faces.is_empty() {
+            frames_without_faces += 1;
             continue;
         }
+        frames_with_faces += 1;
 
         let largest_face = frame_faces
             .iter()
@@ -1177,6 +1209,9 @@ fn face_tracking_crop_expression(
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
 
+            if !by_motion.is_empty() {
+                frames_with_motion_candidates += 1;
+            }
             if let Some(best) = by_motion.first().copied() {
                 let second_score = by_motion.get(1).map(|face| face.mouth_motion);
                 let clearly_dominant = second_score
@@ -1187,13 +1222,22 @@ fn face_tracking_crop_expression(
                         .iter()
                         .map(|face| (face.id, face.mouth_motion))
                         .collect::<Vec<_>>();
-                    stable_speaker_face_id(
+                    let previous_face_id = speaker_face_assignments
+                        .get(label)
+                        .and_then(|assignment| assignment.face_id);
+                    let selected_id = stable_speaker_face_id(
                         &mut speaker_face_assignments,
                         label,
                         &motion_scores,
                         MIN_MOUTH_MOTION,
-                    )
-                    .and_then(|id| by_motion.iter().find(|face| face.id == id).copied())
+                    );
+                    match selected_id {
+                        Some(id) if previous_face_id == Some(id) => assignment_retained_frames += 1,
+                        Some(_) => assignment_new_frames += 1,
+                        None if !clearly_dominant => ambiguous_motion_frames += 1,
+                        None => assignment_pending_frames += 1,
+                    }
+                    selected_id.and_then(|id| by_motion.iter().find(|face| face.id == id).copied())
                 } else {
                     let previous_face = previous_speaker
                         .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
@@ -1256,13 +1300,28 @@ fn face_tracking_crop_expression(
     };
 
     eprintln!(
-        "[speaker-framing] Diagnostics clip {index:02}: frames={}, dialogue_active_frames={}, face_observations={}, motion_samples_over_threshold={}, max_mouth_motion={:.3}, confident_speaker_samples={}.",
+        "[speaker-framing] Diagnostics clip {index:02}: frames={}, dialogue_active_frames={}, face_observations={}, usable_face_observations={}, size_rejected={}, frames_with_faces={}, frames_without_faces={}, motion_samples_over_threshold={}, frames_with_motion_candidates={}, max_mouth_motion={:.3}, confident_speaker_samples={}.",
         frames.len(),
         dialogue_active_frames,
         face_observations_total,
+        usable_face_observations,
+        size_rejected_observations,
+        frames_with_faces,
+        frames_without_faces,
         eligible_motion_samples,
+        frames_with_motion_candidates,
         max_mouth_motion,
         confident_speaker_samples
+    );
+    eprintln!(
+        "[speaker-framing] Decision diagnostics clip {index:02}: distinct_speakers={}, speaker_label_changes={}, overlapping_speech_frames={}, ambiguous_motion_frames={}, assignment_pending_frames={}, assignment_retained_frames={}, assignment_new_frames={}.",
+        distinct_speaker_labels.len(),
+        speaker_label_changes,
+        overlapping_speech_frames,
+        ambiguous_motion_frames,
+        assignment_pending_frames,
+        assignment_retained_frames,
+        assignment_new_frames
     );
     let using_speaker_path = confident_speaker_samples >= 3;
     let mut observations = if using_speaker_path {
