@@ -25,6 +25,21 @@ $embeddingUrl = "https://huggingface.co/csukuangfj/speaker-embedding-models/reso
 $embeddingHash = "1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
 $embeddingSize = 39593761
 
+function Get-ReliableTextFile([string]$Url, [string]$Path) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    if ((Test-Path $Path -PathType Leaf) -and (Get-Item $Path).Length -gt 0) {
+        return $Path
+    }
+    Remove-Item -Force $Path -ErrorAction SilentlyContinue
+    Write-Host "Fetching small release metadata/license file: $([System.IO.Path]::GetFileName($Path))"
+    & curl.exe -fL --retry 8 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 180 --output $Path $Url
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Path -PathType Leaf) -or (Get-Item $Path).Length -eq 0) {
+        Remove-Item -Force $Path -ErrorAction SilentlyContinue
+        throw "Could not fetch required release metadata file: $Url"
+    }
+    return $Path
+}
+
 function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$ExpectedHash) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
     if (Test-Path $Path -PathType Leaf) {
@@ -73,7 +88,7 @@ $ffmpegLicenses = Join-Path $stage "FFmpeg-Licenses"
 New-Item -ItemType Directory -Force -Path $ffmpegLicenses | Out-Null
 Get-ChildItem -Path (Split-Path -Parent $ffmpegBin) -Include "LICENSE*","COPYING*","README*" -File -Recurse |
     ForEach-Object { Copy-Item $_.FullName $ffmpegLicenses -ErrorAction SilentlyContinue }
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.LGPLv2.1" -OutFile (Join-Path $ffmpegLicenses "COPYING.LGPLv2.1")
+Get-ReliableTextFile "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.LGPLv2.1" (Join-Path $ffmpegLicenses "COPYING.LGPLv2.1") | Out-Null
 
 $whisperZip = Get-VerifiedDownload $whisperUrl (Join-Path $downloads $whisperArchive) $whisperHash
 $whisperExtract = Join-Path $downloads "whisper"
@@ -86,7 +101,7 @@ Copy-Item $whisperExe.FullName (Join-Path $speechRuntime "whisper-cli.exe")
 Get-ChildItem -Path $whisperExe.Directory.FullName -Filter "*.dll" -File | Copy-Item -Destination $speechRuntime
 $whisperLicenses = Join-Path $stage "Whisper-Licenses"
 New-Item -ItemType Directory -Force -Path $whisperLicenses | Out-Null
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/LICENSE" -OutFile (Join-Path $whisperLicenses "LICENSE")
+Get-ReliableTextFile "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/LICENSE" (Join-Path $whisperLicenses "LICENSE") | Out-Null
 $models = Join-Path $stage "models"
 New-Item -ItemType Directory -Force -Path $models | Out-Null
 Get-VerifiedDownload $whisperModelUrl (Join-Path $models "ggml-tiny.bin") $whisperModelHash | Out-Null
@@ -116,7 +131,7 @@ Copy-Item $preparedEmbedding (Join-Path $diarizationDir $embeddingName)
 
 $diarizationLicenses = Join-Path $stage "Diarization-Licenses"
 New-Item -ItemType Directory -Force -Path $diarizationLicenses | Out-Null
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/master/LICENSE" -OutFile (Join-Path $diarizationLicenses "SHERPA-ONNX-LICENSE")
+Get-ReliableTextFile "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/master/LICENSE" (Join-Path $diarizationLicenses "SHERPA-ONNX-LICENSE") | Out-Null
 @"
 MIT License
 
@@ -140,7 +155,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 "@ | Set-Content -Encoding UTF8 (Join-Path $diarizationLicenses "PYANNOTE-SEGMENTATION-LICENSE")
-Invoke-WebRequest -Uri "https://www.apache.org/licenses/LICENSE-2.0.txt" -OutFile (Join-Path $diarizationLicenses "3D-SPEAKER-APACHE-2.0.txt")
+Get-ReliableTextFile "https://www.apache.org/licenses/LICENSE-2.0.txt" (Join-Path $diarizationLicenses "3D-SPEAKER-APACHE-2.0.txt") | Out-Null
 
 @"
 Native diarization runtime: sherpa-onnx 2.0.4 (statically linked in RustKlap.exe)
