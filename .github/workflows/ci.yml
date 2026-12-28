@@ -25,14 +25,16 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg curl zip unzip file bzip2 cmake libclang-dev gcc-mingw-w64-x86-64
+          echo "Updating Ubuntu package indexes..."
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
+          echo "Installing only Linux test and native-build dependencies..."
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          echo "Linux dependencies are ready."
 
       - name: Install pinned Rust toolchain
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           rustup default 1.100.1
-          rustup target add x86_64-pc-windows-gnu
 
       - name: Resolve locked dependencies
         run: cargo generate-lockfile
@@ -99,30 +101,6 @@ jobs:
           path: dist/native-models/
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
-
-      - name: Cross-compile and package standard Windows x64 build
-        shell: bash
-        run: |
-          set -euo pipefail
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build --release --locked --target x86_64-pc-windows-gnu
-          bash -n scripts/package-windows.sh
-          bash scripts/package-windows.sh
-          test -s dist/RustKlap-windows-x64.zip
-          test -s dist/windows-x64/ffmpeg.exe
-          test -s dist/windows-x64/ffprobe.exe
-          test -s dist/windows-x64/FFmpeg-Licenses/COPYING.LGPLv2.1
-          test -s dist/windows-x64/models/ggml-tiny.bin
-          test ! -e dist/windows-x64/setup-speech-model.ps1
-          unzip -l dist/RustKlap-windows-x64.zip | grep -F 'models/ggml-tiny.bin'
-
-      - name: Upload standard Windows x64 ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: rustklap-windows-x64-standard
-          path: dist/RustKlap-windows-x64.zip
-          if-no-files-found: error
-          retention-days: 7
           compression-level: 0
 
       - name: Upload Linux binary and lockfile

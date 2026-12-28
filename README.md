@@ -159,7 +159,7 @@ Alternatively set `RUSTKLAP_WHISPER_MODEL` in the environment.
 
 ## Windows package
 
-GitHub Actions builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation, model verification, and native Windows runtime acceptance tests run in GitHub Actions.
+GitHub Actions builds the self-contained native MSVC Windows x64 package at `dist/RustKlap-windows-x64-native.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe, the CPU Whisper runtime and multilingual model, native speaker diarization, and the verified segmentation and embedding models with license notices. The models are prepared and checksum-verified on Linux, then transferred to the Windows packaging job; no user-side installer, Python environment, GPU runtime, or first-run model download is required.
 
 ## Output files
 
@@ -173,7 +173,7 @@ GitHub Actions builds a Windows x64 portable package at `dist/RustKlap-windows-x
 
 ## CI
 
-GitHub Actions is the CI provider. Configuration lives in `.github/workflows/ci.yml`. The workflow runs Rust formatting, native-diarization compilation, unit tests, Clippy, Linux release and media/API smoke tests, Windows x64 cross-compilation, verified model staging, and a native MSVC Windows build/package. The native Windows job downloads the SHA-256-verified model artifact produced by the Linux job, so the large segmentation archive is extracted only once.
+GitHub Actions is the CI provider. Configuration lives in `.github/workflows/ci.yml`. The workflow runs Rust formatting, native-diarization compilation, unit tests, Clippy, Linux release and media/API smoke tests, verified model staging on Linux, and a native MSVC Windows build/package. The Windows job downloads the SHA-256-verified model artifact produced by the Linux job, so segmentation extraction happens once and no separate MinGW cross-toolchain is needed.
 
 ## Roadmap
 
