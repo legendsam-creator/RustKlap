@@ -16,7 +16,7 @@ jobs:
           name: Install FFmpeg for the media smoke test
           command: |
             sudo apt-get update
-            sudo apt-get install -y ffmpeg curl zip unzip file gcc-mingw-w64-x86-64
+            sudo apt-get install -y ffmpeg curl zip unzip file bzip2 gcc-mingw-w64-x86-64
       - run:
           name: Format and verify Rust sources
           command: |
@@ -34,6 +34,40 @@ jobs:
       - run:
           name: Build optimized binary
           command: cargo build --release --locked
+      - run:
+          name: Prepare verified native diarization models
+          no_output_timeout: 10m
+          command: |
+            set -euo pipefail
+            model_dir="dist/native-models/models/diarization"
+            work_dir="dist/native-models/extracted"
+            archive="dist/native-models/pyannote-segmentation.tar.bz2"
+            segmentation_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+            segmentation_archive_hash="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
+            segmentation_model_hash="d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
+            embedding_name="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+            embedding_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${embedding_name}"
+            embedding_hash="1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+            mkdir -p "$model_dir" "$work_dir"
+            echo "Downloading pinned pyannote segmentation archive..."
+            curl -fL --retry 3 --retry-delay 2 --progress-bar "$segmentation_url" -o "$archive"
+            printf '%s  %s\n' "$segmentation_archive_hash" "$archive" | sha256sum --check
+            echo "Extracting pyannote model on the Linux build runner..."
+            tar -xjf "$archive" -C "$work_dir"
+            segmentation_model="$(find "$work_dir" -type f -name model.int8.onnx -print -quit)"
+            test -n "$segmentation_model"
+            printf '%s  %s\n' "$segmentation_model_hash" "$segmentation_model" | sha256sum --check
+            cp "$segmentation_model" "$model_dir/model.int8.onnx"
+            echo "Downloading pinned 3D-Speaker embedding model..."
+            curl -fL --retry 3 --retry-delay 2 --progress-bar "$embedding_url" -o "$model_dir/$embedding_name"
+            printf '%s  %s\n' "$embedding_hash" "$model_dir/$embedding_name" | sha256sum --check
+            rm -rf "$work_dir" "$archive"
+            du -h "$model_dir"/*
+      - persist_to_workspace:
+          root: ~/project
+          paths:
+            - dist/native-models
+
       - run:
           name: Install Windows GNU cross-compilation target
           command: |
@@ -73,6 +107,8 @@ jobs:
       shell: powershell.exe -ExecutionPolicy Bypass
     steps:
       - checkout
+      - attach_workspace:
+          at: .
       - run:
           name: Install Rust MSVC toolchain and build native diarization
           no_output_timeout: 30m
@@ -131,4 +167,6 @@ workflows:
   build-test:
     jobs:
       - test-and-build
-      - windows-native-diarization
+      - windows-native-diarization:
+          requires:
+            - test-and-build

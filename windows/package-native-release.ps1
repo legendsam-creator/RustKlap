@@ -17,7 +17,6 @@ $whisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/$
 $whisperHash = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
 $whisperModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
 $whisperModelHash = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
-$segmentationUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
 $segmentationArchiveHash = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
 $segmentationModelHash = "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
 $embeddingName = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -88,42 +87,23 @@ Get-VerifiedDownload $whisperModelUrl (Join-Path $models "ggml-tiny.bin") $whisp
 
 $diarizationDir = Join-Path $models "diarization"
 New-Item -ItemType Directory -Force -Path $diarizationDir | Out-Null
-$segArchive = Get-VerifiedDownload $segmentationUrl (Join-Path $downloads "pyannote-segmentation.tar.bz2") $segmentationArchiveHash
-$segExtract = Join-Path $downloads "pyannote-segmentation"
-if (-not (Test-Path $segExtract -PathType Container)) {
-    New-Item -ItemType Directory -Force -Path $segExtract | Out-Null
-}
-$existingSegModel = Get-ChildItem -Path $segExtract -Filter "model.int8.onnx" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($existingSegModel) {
-    $existingHash = (Get-FileHash -Path $existingSegModel.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($existingHash -ne $segmentationModelHash) {
-        Remove-Item -Recurse -Force $segExtract
-        New-Item -ItemType Directory -Force -Path $segExtract | Out-Null
-        $existingSegModel = $null
+$preparedModelDir = Join-Path $dist "native-models\models\diarization"
+$preparedSegModel = Join-Path $preparedModelDir "model.int8.onnx"
+$preparedEmbedding = Join-Path $preparedModelDir $embeddingName
+foreach ($asset in @(
+    @{ Path = $preparedSegModel; Hash = $segmentationModelHash },
+    @{ Path = $preparedEmbedding; Hash = $embeddingHash }
+)) {
+    if (-not (Test-Path $asset.Path -PathType Leaf)) {
+        throw "Verified native diarization model is missing from the Linux workspace: $($asset.Path)"
+    }
+    $actual = (Get-FileHash -Path $asset.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $asset.Hash.ToLowerInvariant()) {
+        throw "Workspace model SHA-256 mismatch for $($asset.Path): $actual"
     }
 }
-if (-not $existingSegModel) {
-    Write-Host "Extracting verified pyannote archive. This is CPU-intensive; progress will be reported every 30 seconds."
-    $tarPath = (Get-Command tar.exe -ErrorAction Stop).Source
-    $tarProcess = Start-Process -FilePath $tarPath -ArgumentList @("-xjf", $segArchive, "-C", $segExtract) -PassThru -NoNewWindow
-    while (-not $tarProcess.HasExited) {
-        Start-Sleep -Seconds 30
-        $tarProcess.Refresh()
-        if (-not $tarProcess.HasExited) {
-            Write-Host "Still extracting pyannote segmentation archive..."
-        }
-    }
-    $tarProcess.WaitForExit()
-    if ($tarProcess.ExitCode -ne 0) { throw "Could not extract pyannote segmentation model archive (tar exit $($tarProcess.ExitCode))" }
-    Write-Host "Pyannote archive extraction completed."
-}
-$segModel = Get-ChildItem -Path $segExtract -Filter "model.int8.onnx" -File -Recurse | Select-Object -First 1
-if (-not $segModel) { throw "Segmentation archive did not contain model.int8.onnx" }
-$segTarget = Join-Path $diarizationDir "model.int8.onnx"
-Copy-Item $segModel.FullName $segTarget
-$actualSegModelHash = (Get-FileHash -Path $segTarget -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($actualSegModelHash -ne $segmentationModelHash) { throw "Extracted segmentation model SHA-256 mismatch: $actualSegModelHash" }
-Get-VerifiedDownload $embeddingUrl (Join-Path $diarizationDir $embeddingName) $embeddingHash | Out-Null
+Copy-Item $preparedSegModel (Join-Path $diarizationDir "model.int8.onnx")
+Copy-Item $preparedEmbedding (Join-Path $diarizationDir $embeddingName)
 
 $diarizationLicenses = Join-Path $stage "Diarization-Licenses"
 New-Item -ItemType Directory -Force -Path $diarizationLicenses | Out-Null
