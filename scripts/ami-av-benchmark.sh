@@ -50,7 +50,7 @@ PY
 # path receive the same synchronized audio used for diarization.
 ffmpeg -hide_banner -loglevel error -y -i "$VIDEO" -i "$AUDIO" \
   -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 128k -shortest "$PAIRED_VIDEO"
-paired_streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$PAIRED_VIDEO" | sort | tr '\\n' ' ')"
+paired_streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$PAIRED_VIDEO" | sort | tr '\n' ' ')"
 if [[ "$paired_streams" != *audio* || "$paired_streams" != *video* ]]; then
   echo "Paired audiovisual input is missing an audio or video stream: $paired_streams"
   exit 1
