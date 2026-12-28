@@ -69,10 +69,10 @@ for item in segments:
     end = min(duration, float(item["end"]))
     if end - start < 0.08 or not item.get("speaker"):
         continue
-    blocks.append(f"{len(blocks)+1}\\n{stamp(start)} --> {stamp(end)}\\nSpeech {item['speaker']}\\n")
+    blocks.append(f"{len(blocks)+1}\n{stamp(start)} --> {stamp(end)}\nSpeech {item['speaker']}\n")
 if not blocks:
     raise SystemExit("Diarizer returned no usable speech intervals; cannot run AV smoke.")
-Path(target).write_text("\\n".join(blocks), encoding="utf-8")
+Path(target).write_text("\n".join(blocks), encoding="utf-8")
 print(f"Prepared {len(blocks)} diarized speech-window cues.")
 PY
 
@@ -95,14 +95,14 @@ ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s
 if grep -q "Used subtitle-timed mouth-motion estimates" "$LOG"; then
   echo "AMI AV SMOKE: PASS — RustKlap exercised its diarization-guided mouth-motion face path on real synchronized audiovisual media."
   grep "Used subtitle-timed mouth-motion estimates" "$LOG"
-  printf "result=active-speaker-path-exercised\\n" > "$WORK/benchmark-result.txt"
+  printf "result=active-speaker-path-exercised\n" > "$WORK/benchmark-result.txt"
 elif grep -q "falling back to dominant-face framing" "$LOG"; then
   echo "AMI AV SMOKE: INCONCLUSIVE — video processed, but the active-speaker evidence threshold was not reached."
   grep "falling back to dominant-face framing" "$LOG"
-  printf "result=processed-fallback-inconclusive\\n" > "$WORK/benchmark-result.txt"
+  printf "result=processed-fallback-inconclusive\n" > "$WORK/benchmark-result.txt"
 else
   echo "AMI AV SMOKE: INCONCLUSIVE — no explicit face-association diagnostic was emitted."
-  printf "result=processed-no-diagnostic\\n" > "$WORK/benchmark-result.txt"
+  printf "result=processed-no-diagnostic\n" > "$WORK/benchmark-result.txt"
 fi
 
 echo "This is a single-participant close-up integration smoke, not a multi-face accuracy benchmark."
