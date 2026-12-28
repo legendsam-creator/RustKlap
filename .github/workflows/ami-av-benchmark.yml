@@ -1,0 +1,87 @@
+name: AMI real audiovisual speaker-face smoke
+
+on:
+  push:
+    branches: [ami-av-benchmark]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ami-av-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ami-av-smoke:
+    name: Real synchronized AMI video/audio integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out RustKlap
+        uses: actions/checkout@v4
+
+      - name: Install lightweight media/build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Prepare pinned native diarization models
+        shell: bash
+        run: |
+          set -euo pipefail
+          model_dir="dist/native-models/models/diarization"
+          work_dir="dist/native-models/extracted"
+          archive="dist/native-models/pyannote-segmentation.tar.bz2"
+          segmentation_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+          segmentation_archive_hash="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
+          segmentation_model_hash="d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
+          embedding_name="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+          embedding_revision="0743f301363dec56491a490f6d6cbc9d67f9a3bf"
+          embedding_url="https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/${embedding_revision}/${embedding_name}?download=true"
+          embedding_hash="1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+          embedding_size="39593761"
+
+          mkdir -p "$model_dir" "$work_dir"
+          curl -fL --retry 4 --retry-all-errors --retry-delay 2 "$segmentation_url" -o "$archive"
+          printf '%s  %s\n' "$segmentation_archive_hash" "$archive" | sha256sum --check
+          member="$(tar -tjf "$archive" | grep -E '(^|/)model.int8.onnx$' | head -n 1)"
+          test -n "$member"
+          tar -xjf "$archive" -C "$work_dir" "$member"
+          segmentation_model="$work_dir/$member"
+          test -s "$segmentation_model"
+          printf '%s  %s\n' "$segmentation_model_hash" "$segmentation_model" | sha256sum --check
+          cp "$segmentation_model" "$model_dir/model.int8.onnx"
+
+          curl -fL --retry 4 --retry-all-errors --retry-delay 2 "$embedding_url" -o "$model_dir/$embedding_name"
+          test "$(stat -c%s "$model_dir/$embedding_name")" -eq "$embedding_size"
+          printf '%s  %s\n' "$embedding_hash" "$model_dir/$embedding_name" | sha256sum --check
+          rm -rf "$work_dir" "$archive"
+
+      - name: Build RustKlap with native diarization and face tracking
+        run: |
+          cargo generate-lockfile
+          cargo build --release --features native-diarization
+
+      - name: Run real AMI audiovisual speaker-face smoke
+        run: bash scripts/ami-av-benchmark.sh
+
+      - name: Upload benchmark diagnostics and rendered sample
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-ami-av-benchmark
+          path: |
+            dist/ami-av-benchmark/speakers.json
+            dist/ami-av-benchmark/speech-activity.srt
+            dist/ami-av-benchmark/rustklap-speaker-face.log
+            dist/ami-av-benchmark/benchmark-result.txt
+            dist/ami-av-benchmark/rustklap-output/clip_01.mp4
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 1
