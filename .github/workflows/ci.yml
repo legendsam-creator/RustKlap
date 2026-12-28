@@ -1,0 +1,217 @@
+name: RustKlap CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustklap-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-build-test-and-models:
+    name: Linux build, regression tests and model preparation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl zip unzip file bzip2 cmake libclang-dev gcc-mingw-w64-x86-64
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.1
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Resolve locked dependencies
+        run: cargo generate-lockfile
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Compile native diarization on Linux
+        run: cargo check --locked --features native-diarization
+
+      - name: Run Rust unit tests
+        run: cargo test --all-targets --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build optimized Linux binary
+        run: cargo build --release --locked
+
+      - name: Run full media and local-studio smoke tests
+        run: bash scripts/ci-smoke.sh
+
+      - name: Prepare verified native diarization models
+        shell: bash
+        run: |
+          set -euo pipefail
+          model_dir="dist/native-models/models/diarization"
+          work_dir="dist/native-models/extracted"
+          archive="dist/native-models/pyannote-segmentation.tar.bz2"
+          segmentation_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+          segmentation_archive_hash="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
+          segmentation_model_hash="d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
+          embedding_name="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+          embedding_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${embedding_name}"
+          embedding_hash="1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+
+          mkdir -p "$model_dir" "$work_dir"
+          echo "Downloading pinned pyannote segmentation archive..."
+          curl -fL --retry 3 --retry-delay 2 --progress-bar "$segmentation_url" -o "$archive"
+          printf '%s  %s\n' "$segmentation_archive_hash" "$archive" | sha256sum --check
+
+          echo "Locating the required quantized ONNX model in the verified archive..."
+          member="$(tar -tjf "$archive" | grep -E '(^|/)model.int8.onnx$' | head -n 1 || true)"
+          test -n "$member"
+          echo "Extracting only $member"
+          tar -xjf "$archive" -C "$work_dir" "$member" --checkpoint=1000 --checkpoint-action='echo=Extracted checkpoint %u'
+          segmentation_model="$work_dir/$member"
+          test -s "$segmentation_model"
+          printf '%s  %s\n' "$segmentation_model_hash" "$segmentation_model" | sha256sum --check
+          cp "$segmentation_model" "$model_dir/model.int8.onnx"
+
+          echo "Downloading pinned 3D-Speaker embedding model..."
+          curl -fL --retry 3 --retry-delay 2 --progress-bar "$embedding_url" -o "$model_dir/$embedding_name"
+          printf '%s  %s\n' "$embedding_hash" "$model_dir/$embedding_name" | sha256sum --check
+          rm -rf "$work_dir" "$archive"
+          du -h "$model_dir"/*
+
+      - name: Upload verified diarization models for Windows packaging
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diarization-models
+          path: dist/native-models/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Cross-compile and package standard Windows x64 build
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo build --release --locked --target x86_64-pc-windows-gnu
+          bash -n scripts/package-windows.sh
+          bash scripts/package-windows.sh
+          test -s dist/RustKlap-windows-x64.zip
+          test -s dist/windows-x64/ffmpeg.exe
+          test -s dist/windows-x64/ffprobe.exe
+          test -s dist/windows-x64/FFmpeg-Licenses/COPYING.LGPLv2.1
+          test -s dist/windows-x64/models/ggml-tiny.bin
+          test ! -e dist/windows-x64/setup-speech-model.ps1
+          unzip -l dist/RustKlap-windows-x64.zip | grep -F 'models/ggml-tiny.bin'
+
+      - name: Upload standard Windows x64 ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-windows-x64-standard
+          path: dist/RustKlap-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload Linux binary and lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-linux-build
+          path: |
+            target/release/rustklap
+            Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  windows-native-diarization:
+    name: Native Windows MSVC build, packaging and recording tests
+    runs-on: windows-2022
+    needs: linux-build-test-and-models
+    timeout-minutes: 240
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download verified diarization model artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-diarization-models
+          path: dist/native-models
+
+      - name: Install pinned Rust MSVC toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rustup = Join-Path $env:TEMP "rustup-init.exe"
+          Write-Host "Downloading Rust MSVC installer..."
+          & curl.exe -fL --retry 3 --retry-delay 2 --progress-bar --output $rustup "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Rustup installer download failed" }
+          Write-Host "Installing Rust MSVC toolchain..."
+          & $rustup -y --default-host x86_64-pc-windows-msvc --default-toolchain 1.100.1 --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { throw "rustup installation failed" }
+          $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+          rustc --version
+          cargo --version
+
+      - name: Build and test native Windows MSVC executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+          git config --global --unset-all url."ssh://git@github.com/".insteadOf 2>$null
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          $env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "Cargo lockfile generation failed" }
+
+          $vswhere = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "Visual Studio Installer vswhere.exe was not found" }
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vsPath) { throw "Visual Studio 2022 installation was not found" }
+          $devCmd = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
+          if (-not (Test-Path $devCmd)) { throw "Visual Studio developer command environment was not found" }
+
+          Write-Host "Compiling and testing native Windows diarization..."
+          $build = '"' + $devCmd + '" -arch=amd64 -host_arch=amd64 && set RUSTFLAGS=-C target-feature=+crt-static && cargo build --release --locked --features native-diarization && cargo test --all-targets --locked --features native-diarization'
+          cmd.exe /c $build
+          if ($LASTEXITCODE -ne 0) { throw "Native Windows MSVC build or tests failed" }
+
+      - name: Package self-contained native Windows release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + (Join-Path (Get-Location) "dist\windows-x64") + ";" + $env:Path
+          & .\windows\package-native-release.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Windows release packaging failed" }
+
+      - name: Test native diarization on real English and Kiswahili recordings
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + (Join-Path (Get-Location) "dist\windows-x64") + ";" + $env:Path
+          $env:RUSTKLAP_DIARIZATION_MODEL_DIR = Join-Path (Get-Location) "dist\windows-x64\models\diarization"
+          & .\scripts\ci-diarization-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Real-recording diarization smoke tests failed" }
+
+      - name: Upload verified native Windows release ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-windows-x64-native-diarization
+          path: |
+            dist/RustKlap-windows-x64-native.zip
+            target/release/rustklap.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

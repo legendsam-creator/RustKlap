@@ -159,7 +159,7 @@ Alternatively set `RUSTKLAP_WHISPER_MODEL` in the environment.
 
 ## Windows package
 
-CircleCI builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation and package inspection run in CircleCI; native Windows runtime testing is still required.
+GitHub Actions builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation and package inspection run in CircleCI; native Windows runtime testing is still required.
 
 ## Output files
 
@@ -173,7 +173,7 @@ CircleCI builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip
 
 ## CI
 
-CircleCI is the supported CI provider. Configuration lives in `.circleci/config.yml`. It runs formatting, unit tests, Clippy, Linux release build, media/API integration smoke tests, and Windows x64 cross-compilation/package creation. No GitHub Actions workflow is used.
+GitHub Actions is the CI provider. Configuration lives in `.github/workflows/ci.yml`. The workflow runs Rust formatting, native-diarization compilation, unit tests, Clippy, Linux release and media/API smoke tests, Windows x64 cross-compilation, verified model staging, and a native MSVC Windows build/package. The native Windows job downloads the SHA-256-verified model artifact produced by the Linux job, so the large segmentation archive is extracted only once.
 
 ## Roadmap
 
