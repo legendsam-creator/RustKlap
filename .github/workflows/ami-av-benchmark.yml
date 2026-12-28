@@ -3,6 +3,8 @@ name: AMI real audiovisual speaker-face smoke
 on:
   push:
     branches: [ami-av-benchmark]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
