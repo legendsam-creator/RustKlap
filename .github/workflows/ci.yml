@@ -147,11 +147,6 @@ jobs:
           name: native-diarization-models
           path: dist/native-models
 
-      - name: Cache Windows Rust dependencies and build outputs
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rustklap-windows-msvc-1.100.1
-
       - name: Install pinned Rust MSVC toolchain
         shell: pwsh
         run: |
@@ -166,6 +161,11 @@ jobs:
           $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
           rustc --version
           cargo --version
+
+      - name: Cache Windows Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-windows-msvc-1.100.1
 
       - name: Build and test native Windows MSVC executable
         shell: pwsh
