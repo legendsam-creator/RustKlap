@@ -1041,12 +1041,7 @@ fn face_tracking_crop_expression(
         .arg(&frame_pattern)
         .output()?;
     if !extraction.status.success() {
-        for (speaker, votes) in &identity_votes {
-        for (quadrant, count) in votes {
-            eprintln!("[speaker-framing] identity-vote speaker={} quadrant={} votes={}", speaker, quadrant, count);
-        }
-    }
-    let _ = fs::remove_dir_all(&frame_dir);
+        let _ = fs::remove_dir_all(&frame_dir);
         return Err(format!(
             "FFmpeg could not extract speaker-aware framing frames: {}",
             String::from_utf8_lossy(&extraction.stderr)
@@ -1233,6 +1228,11 @@ fn face_tracking_crop_expression(
         // Every sampled frame contributes a target. When the active-speaker
         // signal is weak, the largest visible face is the conservative fallback.
         crop_path.push((timestamp, chosen.center));
+    }
+    for (speaker, votes) in &identity_votes {
+        for (quadrant, count) in votes {
+            eprintln!("[speaker-framing] identity-vote speaker={} quadrant={} votes={}", speaker, quadrant, count);
+        }
     }
     let _ = fs::remove_dir_all(&frame_dir);
 
