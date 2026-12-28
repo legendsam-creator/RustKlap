@@ -20,8 +20,10 @@ $whisperModelHash = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6
 $segmentationArchiveHash = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
 $segmentationModelHash = "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
 $embeddingName = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
-$embeddingUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/$embeddingName"
+$embeddingRevision = "0743f301363dec56491a490f6d6cbc9d67f9a3bf"
+$embeddingUrl = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/$embeddingRevision/$embeddingName?download=true"
 $embeddingHash = "1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+$embeddingSize = 39593761
 
 function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$ExpectedHash) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
@@ -91,11 +93,14 @@ $preparedModelDir = Join-Path $dist "native-models\models\diarization"
 $preparedSegModel = Join-Path $preparedModelDir "model.int8.onnx"
 $preparedEmbedding = Join-Path $preparedModelDir $embeddingName
 foreach ($asset in @(
-    @{ Path = $preparedSegModel; Hash = $segmentationModelHash },
-    @{ Path = $preparedEmbedding; Hash = $embeddingHash }
+    @{ Path = $preparedSegModel; Hash = $segmentationModelHash; Size = 0 },
+    @{ Path = $preparedEmbedding; Hash = $embeddingHash; Size = $embeddingSize }
 )) {
     if (-not (Test-Path $asset.Path -PathType Leaf)) {
         throw "Verified native diarization model is missing from the Linux workspace: $($asset.Path)"
+    }
+    if ($asset.Size -gt 0 -and (Get-Item $asset.Path).Length -ne $asset.Size) {
+        throw "Workspace model size mismatch for $($asset.Path)"
     }
     $actual = (Get-FileHash -Path $asset.Path -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $asset.Hash.ToLowerInvariant()) {
@@ -139,8 +144,11 @@ Segmentation model: pyannote segmentation 3.0, quantized ONNX
 Segmentation archive SHA-256: $segmentationArchiveHash
 Extracted model SHA-256: $segmentationModelHash
 Speaker embedding model: 3D-Speaker ERes2Net
+Embedding source: https://huggingface.co/csukuangfj/speaker-embedding-models
+Pinned embedding revision: $embeddingRevision
+Embedding file size: $embeddingSize bytes
 Embedding SHA-256: $embeddingHash
-Models are distributed unmodified. See adjacent license texts.
+Models are distributed unmodified. The ERes2Net weights are Apache-2.0; see adjacent license texts and upstream provenance.
 "@ | Set-Content -Encoding UTF8 (Join-Path $diarizationLicenses "MODEL-NOTICE.txt")
 
 @"

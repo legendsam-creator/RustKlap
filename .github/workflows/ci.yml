@@ -71,8 +71,10 @@ jobs:
           segmentation_archive_hash="24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
           segmentation_model_hash="d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
           embedding_name="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
-          embedding_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${embedding_name}"
+          embedding_revision="0743f301363dec56491a490f6d6cbc9d67f9a3bf"
+          embedding_url="https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/${embedding_revision}/${embedding_name}?download=true"
           embedding_hash="1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+          embedding_size="39593761"
 
           mkdir -p "$model_dir" "$work_dir"
           echo "Downloading pinned pyannote segmentation archive..."
@@ -90,7 +92,8 @@ jobs:
           cp "$segmentation_model" "$model_dir/model.int8.onnx"
 
           echo "Downloading pinned 3D-Speaker embedding model..."
-          curl -fL --retry 3 --retry-delay 2 --progress-bar "$embedding_url" -o "$model_dir/$embedding_name"
+          curl -fL --retry 4 --retry-all-errors --retry-delay 2 --progress-bar "$embedding_url" -o "$model_dir/$embedding_name"
+          test "$(stat -c%s "$model_dir/$embedding_name")" -eq "$embedding_size"
           printf '%s  %s\n' "$embedding_hash" "$model_dir/$embedding_name" | sha256sum --check
           rm -rf "$work_dir" "$archive"
           du -h "$model_dir"/*
