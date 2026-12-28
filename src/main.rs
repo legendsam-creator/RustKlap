@@ -299,7 +299,7 @@ fn parse_scene_times(log: &str) -> Vec<f64> {
 /// This measures activity only; it does not identify speech, emotion, or speaker identity.
 fn detect_silence_ranges(input: &Path, media_duration: f64) -> Result<Vec<(f64, f64)>, Box<dyn Error>> {
     let output = Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-i"])
+        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-i"])
         .arg(input)
         .args(["-vn", "-af", "silencedetect=noise=-42dB:d=0.35", "-f", "null", "-"])
         .output()?;
@@ -1355,6 +1355,7 @@ fn render_clip(
             .args(["-r", "30"])
             .args(&crate::media::video_encoder_args("24", video_bitrate)?)
             .args(["-threads", crate::media::FFMPEG_THREADS])
+            .args(["-threads", crate::media::FFMPEG_THREADS])
             .args([
                 "-pix_fmt",
                 "yuv420p",
@@ -1384,6 +1385,7 @@ fn render_clip(
             .arg(&final_filter)
             .args(["-r", "30"])
             .args(&crate::media::video_encoder_args("24", video_bitrate)?)
+            .args(["-threads", crate::media::FFMPEG_THREADS])
             .args([
                 "-pix_fmt",
                 "yuv420p",
@@ -1400,7 +1402,7 @@ fn render_clip(
         let filter = format!("{crop_filter},{subtitle_filter}");
         Command::new("ffmpeg")
             .current_dir(output)
-            .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-ss"])
             .arg(format!("{:.3}", candidate.start))
             .arg("-i")
             .arg(input)
@@ -1410,6 +1412,7 @@ fn render_clip(
             .arg(filter)
             .args(["-r", "30"])
             .args(&crate::media::video_encoder_args("24", video_bitrate)?)
+            .args(["-threads", crate::media::FFMPEG_THREADS])
             .args([
                 "-pix_fmt",
                 "yuv420p",

@@ -23,7 +23,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, split a rendered clip into two saved parts with separate, time-adjusted SRT captions, split saved edits or split parts again, and render MP4 revisions from clean intermediates.
 - Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
 - Local session history: reopen any of the 20 most recent completed jobs after refreshing or restarting the studio.
-- CircleCI build, tests, lint, and real FFmpeg + local HTTP API + edit-route + speaker-aware framing unit tests; real multi-person footage validation remains a separate acceptance step.
+- GitHub Actions build, tests, lint, and real FFmpeg + local HTTP API + edit-route + speaker-aware framing unit tests; real multi-person footage validation remains a separate acceptance step.
 
 All media processing is local. The Rust application uses the small pure-Rust `rs-face` dependency for optional dominant-face framing; no video is sent to a remote service. The browser server binds to `127.0.0.1` only.
 
