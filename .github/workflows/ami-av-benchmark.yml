@@ -15,10 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ami-av-smoke:
-    name: Real synchronized AMI video/audio integration
+  prepare-ami-models:
+    name: Prepare and verify AMI benchmark models
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - name: Check out RustKlap
         uses: actions/checkout@v4
@@ -65,6 +65,45 @@ jobs:
           printf '%s  %s\n' "$embedding_hash" "$model_dir/$embedding_name" | sha256sum --check
           rm -rf "$work_dir" "$archive"
 
+      - name: Upload verified AMI model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ami-native-models
+          path: dist/native-models/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  ami-single-person:
+    name: Single-person AMI audiovisual benchmark
+    runs-on: ubuntu-24.04
+    needs: prepare-ami-models
+    timeout-minutes: 90
+    steps:
+      - name: Check out RustKlap
+        uses: actions/checkout@v4
+
+      - name: Install lightweight media/build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Download verified AMI model artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-native-models
+          path: dist/native-models
+
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-ami-ami-single-person
+
       - name: Build RustKlap with native diarization and face tracking
         run: |
           cargo generate-lockfile
@@ -73,14 +112,69 @@ jobs:
       - name: Run real AMI audiovisual speaker-face smoke
         run: bash scripts/ami-av-benchmark.sh
 
-      - name: Run four-participant AMI speaker-face benchmark
-        run: bash scripts/ami-multiperson-benchmark.sh
-
-      - name: Upload benchmark diagnostics and rendered sample
+      - name: Upload single-person ami audiovisual benchmark diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rustklap-ami-av-benchmark
+          name: rustklap-ami-single-person-diagnostics
+          path: |
+            dist/ami-av-benchmark/speakers.json
+            dist/ami-av-benchmark/speech-activity.srt
+            dist/ami-av-benchmark/rustklap-speaker-face.log
+            dist/ami-av-benchmark/benchmark-result.txt
+            dist/ami-av-benchmark/rustklap-output/clip_01.mp4
+            dist/ami-multiperson-benchmark/*.json
+            dist/ami-multiperson-benchmark/*.srt
+            dist/ami-multiperson-benchmark/*.log
+            dist/ami-multiperson-benchmark/benchmark-result.txt
+            dist/ami-multiperson-benchmark/rustklap-output/clip_01.mp4
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 1
+
+  ami-multi-person:
+    name: Four-participant AMI benchmark
+    runs-on: ubuntu-24.04
+    needs: prepare-ami-models
+    timeout-minutes: 90
+    steps:
+      - name: Check out RustKlap
+        uses: actions/checkout@v4
+
+      - name: Install lightweight media/build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Download verified AMI model artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-native-models
+          path: dist/native-models
+
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-ami-ami-multi-person
+
+      - name: Build RustKlap with native diarization and face tracking
+        run: |
+          cargo generate-lockfile
+          cargo build --release --features native-diarization
+
+      - name: Run four-participant AMI speaker-face benchmark
+        run: bash scripts/ami-multiperson-benchmark.sh
+
+      - name: Upload four-participant ami benchmark diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-ami-multi-person-diagnostics
           path: |
             dist/ami-av-benchmark/speakers.json
             dist/ami-av-benchmark/speech-activity.srt
