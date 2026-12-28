@@ -16,7 +16,7 @@ function Get-TestAudio([string]$Url, [string]$Path, [string]$ExpectedHash) {
     if ((Get-Item $Path).Length -lt 100000) { throw "Test recording is unexpectedly small: $Path" }
     if ($ExpectedHash) {
         $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actual -ne $ExpectedHash.ToLowerInvariant()) { throw "Test recording checksum mismatch for $Path: $actual" }
+        if ($actual -ne $ExpectedHash.ToLowerInvariant()) { throw "Test recording checksum mismatch for ${Path}: $actual" }
     }
     return $Path
 }

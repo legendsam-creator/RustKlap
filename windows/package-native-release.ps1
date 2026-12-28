@@ -227,4 +227,7 @@ $help = & $zipExe --help 2>&1
 if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch "diarization-auto") { throw "Packaged RustKlap executable failed CLI self-test" }
 Write-Host "ZIP verification passed: runtimes, DLLs, all model hashes, license files, and packaged CLI."
 Remove-Item -Recurse -Force $verifyDir
+$zipHash = (Get-FileHash -Path $package -Algorithm SHA256).Hash.ToLowerInvariant()
+"$zipHash  RustKlap-windows-x64-native.zip" | Set-Content -Encoding ASCII "$package.sha256"
+Write-Host "ZIP SHA-256: $zipHash"
 Write-Host "Created $package ($([math]::Round((Get-Item $package).Length / 1MB, 1)) MiB)"
