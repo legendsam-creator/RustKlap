@@ -52,24 +52,35 @@ for speaker in A B C D; do
 done
 download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
 
-# Validate the four camera feeds and the headset mix share the same timeline.
-python3 - "$WORK" <<'PY'
+# AMI camera recordings can end at slightly different points. Validate the
+# common overlap instead of rejecting a valid session because one camera
+# stopped earlier. All source files begin at the session timeline origin;
+# the mosaic and paired audio are explicitly clipped to this shared interval.
+COMMON_DURATION="$(python3 - "$WORK" <<'PY'
 import subprocess,sys
 from pathlib import Path
 root=Path(sys.argv[1])
-durations=[]
+cameras=[]
 for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
  p=root/f"ES2010a.{name}.avi"
  d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
- durations.append((name,d))
+ cameras.append((name,d))
 p=root/"ES2010a.Mix-Headset.wav"
-d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
-durations.append(("Mix-Headset",d))
-values=[d for _,d in durations]
-if min(values)<60 or max(values)-min(values)>2.0:
- raise SystemExit(f"AMI stream timeline mismatch exceeds 2 seconds: {durations}")
-print("Verified synchronized multi-person streams:",", ".join(f"{n}={d:.2f}s" for n,d in durations))
+audio=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
+common=min(d for _,d in cameras)
+spread=max(d for _,d in cameras)-common
+if common<60:
+ raise SystemExit(f"AMI common camera overlap is unexpectedly short: {cameras}")
+if spread>15.0:
+ raise SystemExit(f"AMI camera duration spread exceeds 15 seconds; synchronization needs review: {cameras}")
+if audio+0.25<common:
+ raise SystemExit(f"AMI headset audio does not cover the common camera interval: audio={audio:.2f}s cameras={cameras}")
+print(f"{common:.3f}")
+print("Validated common overlap:",", ".join(f"{n}={d:.2f}s" for n,d in cameras),f"audio={audio:.2f}s",file=sys.stderr)
 PY
+)"
+test -n "$COMMON_DURATION"
+echo "Using synchronized common interval: ${COMMON_DURATION}s"
 
 # Convert AMI's manually transcribed segment annotations into speaker intervals.
 # The camera mapping is independent corpus metadata, not inferred by RustKlap.
@@ -123,12 +134,12 @@ ffmpeg -hide_banner -loglevel error -y \
   -i "$WORK/ES2010a.Closeup1.avi" -i "$WORK/ES2010a.Closeup2.avi" \
   -i "$WORK/ES2010a.Closeup3.avi" -i "$WORK/ES2010a.Closeup4.avi" \
   -filter_complex "[0:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v0];[1:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v1];[2:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v2];[3:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v3];[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|320_0|0_240|320_240[v]" \
-  -map "[v]" -an -c:v libx264 -preset ultrafast -crf 28 -pix_fmt yuv420p "$WORK/four-person-mosaic.mp4"
+  -map "[v]" -t "$COMMON_DURATION" -an -c:v libx264 -preset ultrafast -crf 28 -pix_fmt yuv420p "$WORK/four-person-mosaic.mp4"
 
 # Pair the actual synchronized headset mix with the four-person video.
 ffmpeg -hide_banner -loglevel error -y -i "$WORK/four-person-mosaic.mp4" \
   -i "$WORK/ES2010a.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
-  -c:v copy -c:a aac -b:a 128k -shortest "$WORK/four-person-paired.mp4"
+  -c:v copy -c:a aac -b:a 128k -t "$COMMON_DURATION" -shortest "$WORK/four-person-paired.mp4"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$WORK/four-person-paired.mp4" | sort | tr '\n' ' ')"
 if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
  echo "Multi-person paired input is missing a stream: $streams"
