@@ -15,50 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux-build-test-and-models:
-    name: Linux build, regression tests and model preparation
+  prepare-native-models:
+    name: Prepare and verify native diarization models
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        timeout-minutes: 15
-        run: |
-          echo "Updating Ubuntu package indexes..."
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
-          echo "Installing only Linux test and native-build dependencies..."
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
-          echo "Linux dependencies are ready."
-
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-          rustup default 1.100.1
-
-      - name: Resolve locked dependencies
-        run: cargo generate-lockfile
-
-      - name: Format and verify Rust sources
-        run: |
-          cargo fmt --all
-          cargo fmt --all -- --check
-
-      - name: Compile native diarization on Linux
-        run: cargo check --locked --features native-diarization
-
-      - name: Run Rust unit tests
-        run: cargo test --all-targets --locked
-
-      - name: Run Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: Build optimized Linux binary
-        run: cargo build --release --locked
-
-      - name: Run full media and local-studio smoke tests
-        run: bash scripts/ci-smoke.sh
 
       - name: Prepare verified native diarization models
         shell: bash
@@ -98,7 +61,7 @@ jobs:
           rm -rf "$work_dir" "$archive"
           du -h "$model_dir"/*
 
-      - name: Upload verified diarization models for Windows packaging
+      - name: Upload verified diarization models
         uses: actions/upload-artifact@v4
         with:
           name: native-diarization-models
@@ -106,6 +69,57 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+
+  linux-validation:
+    name: Linux regression validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        timeout-minutes: 15
+        run: |
+          echo "Updating Ubuntu package indexes..."
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
+          echo "Installing only Linux test and native-build dependencies..."
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          echo "Linux dependencies are ready."
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.1
+
+      - name: Cache Linux Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-linux-1.100.1
+
+      - name: Resolve locked dependencies
+        run: cargo generate-lockfile
+
+      - name: Format and verify Rust sources
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
+
+      - name: Compile native diarization on Linux
+        run: cargo check --locked --features native-diarization
+
+      - name: Run Rust unit tests
+        run: cargo test --all-targets --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build optimized Linux binary
+        run: cargo build --release --locked
+
+      - name: Run full media and local-studio smoke tests
+        run: bash scripts/ci-smoke.sh
 
       - name: Upload Linux binary and lockfile
         uses: actions/upload-artifact@v4
@@ -121,7 +135,7 @@ jobs:
   windows-native-diarization:
     name: Native Windows MSVC build, packaging and recording tests
     runs-on: windows-2022
-    needs: linux-build-test-and-models
+    needs: prepare-native-models
     timeout-minutes: 240
     steps:
       - name: Check out source
@@ -132,6 +146,11 @@ jobs:
         with:
           name: native-diarization-models
           path: dist/native-models
+
+      - name: Cache Windows Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-windows-msvc-1.100.1
 
       - name: Install pinned Rust MSVC toolchain
         shell: pwsh
@@ -201,8 +220,19 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  publish-verified-release:
+    name: Publish release after Linux and Windows validation
+    runs-on: ubuntu-24.04
+    needs: [linux-validation, windows-native-diarization]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Download verified native Windows release
+        uses: actions/download-artifact@v4
+        with:
+          name: rustklap-windows-x64-native-diarization
+          path: dist
+
       - name: Publish verified GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: rustklap-native-${{ github.run_number }}
