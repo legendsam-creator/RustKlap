@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${ROOT}/dist/ami-multiperson-benchmark"
 BIN="${ROOT}/target/release/rustklap"
 BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
+ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/main/ami_public_manual_1.6.2/segments"
 MODEL_DIR="${ROOT}/dist/native-models/models/diarization"
 OUTPUT="${WORK}/rustklap-output"
 LOG="${WORK}/rustklap-speaker-face.log"
@@ -13,22 +14,45 @@ test -x "$BIN"
 command -v ffmpeg >/dev/null
 command -v ffprobe >/dev/null
 
-# AMI's official ES2010a channel map:
-# PM=Closeup4/Headset-0, ID=Closeup2/Headset-1,
-# UI=Closeup3/Headset-2, ME=Closeup1/Headset-3.
-declare -A CAMERA=( [ME]=Closeup1 [ID]=Closeup2 [UI]=Closeup3 [PM]=Closeup4 )
-declare -A CHANNEL=( [PM]=0 [ID]=1 [UI]=2 [ME]=3 )
-for person in ME ID UI PM; do
-  video="${WORK}/ES2010a.${CAMERA[$person]}.avi"
-  audio="${WORK}/ES2010a.Headset-${CHANNEL[$person]}.wav"
-  curl -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 30 \
-    "$BASE/video/$(basename "$video")" -o "$video"
-  curl -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 30 \
-    "$BASE/audio/$(basename "$audio")" -o "$audio"
-  test -s "$video" && test -s "$audio"
-done
+# ES2010a official mapping from the AMI signal documentation:
+# A=PM=Closeup4, B=ID=Closeup2, C=UI=Closeup3, D=ME=Closeup1.
+# Use the manually transcribed speaker-turn XML (not RustKlap's own diarizer)
+# as the independent reference labels for this benchmark.
+declare -A CAMERA=( [A]=Closeup4 [B]=Closeup2 [C]=Closeup3 [D]=Closeup1 )
 
-# Verify the four camera and four headset streams share the same meeting timeline.
+download() {
+  local url="$1" path="$2" tmp="${2}.part"
+  if [[ -s "$path" ]]; then
+    echo "Reusing existing media: $(basename "$path")"
+    return
+  fi
+  rm -f "$tmp"
+  echo "Downloading $(basename "$path")..."
+  # The AMI site asks clients to limit bandwidth. Serial, throttled downloads
+  # plus a long retry window avoid hammering its intermittently overloaded mirror.
+  if ! curl -fL --silent --show-error --retry 10 --retry-all-errors \
+      --retry-delay 15 --retry-max-time 900 --connect-timeout 30 \
+      --max-time 900 --limit-rate 2M "$url" -o "$tmp"; then
+    rm -f "$tmp"
+    echo "Download failed after retries: $url" >&2
+    return 1
+  fi
+  if [[ ! -s "$tmp" ]]; then
+    echo "Downloaded empty file: $url" >&2
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$path"
+}
+
+for speaker in A B C D; do
+  camera="${CAMERA[$speaker]}"
+  download "$BASE/video/ES2010a.${camera}.avi" "$WORK/ES2010a.${camera}.avi"
+  download "$ANNOTATIONS/ES2010a.${speaker}.segments.xml" "$WORK/ES2010a.${speaker}.segments.xml"
+done
+download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+
+# Validate the four camera feeds and the headset mix share the same timeline.
 python3 - "$WORK" <<'PY'
 import subprocess,sys
 from pathlib import Path
@@ -38,40 +62,50 @@ for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
  p=root/f"ES2010a.{name}.avi"
  d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
  durations.append((name,d))
-for i in range(4):
- p=root/f"ES2010a.Headset-{i}.wav"
- d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
- durations.append((f"Headset-{i}",d))
+p=root/"ES2010a.Mix-Headset.wav"
+d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
+durations.append(("Mix-Headset",d))
 values=[d for _,d in durations]
 if min(values)<60 or max(values)-min(values)>2.0:
- raise SystemExit(f"AMI multi-person stream timeline mismatch: {durations}")
-print("Verified multi-person streams:",", ".join(f"{n}={d:.2f}s" for n,d in durations))
+ raise SystemExit(f"AMI stream timeline mismatch exceeds 2 seconds: {durations}")
+print("Verified synchronized multi-person streams:",", ".join(f"{n}={d:.2f}s" for n,d in durations))
 PY
 
-# Independently diarize each participant's close-talking headset channel.
-# The headset-to-participant mapping is taken from AMI's published signal map;
-# labels in the merged reference file therefore come from separate channels.
-for person in ME ID UI PM; do
-  channel="${CHANNEL[$person]}"
-  RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" \
-    "$BIN" diarize "$WORK/ES2010a.Headset-$channel.wav" --out "$WORK/$person.json"
-done
-
+# Convert AMI's manually transcribed segment annotations into speaker intervals.
+# The camera mapping is independent corpus metadata, not inferred by RustKlap.
 python3 - "$WORK" <<'PY'
-import json,sys
+import json,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 root=Path(sys.argv[1])
 segments=[]
-for person in ["ME","ID","UI","PM"]:
- doc=json.loads((root/f"{person}.json").read_text(encoding="utf-8"))
- for s in doc.get("segments",[]):
-  start,end=float(s["start"]),float(s["end"])
-  if end>start and start>=0:
-   segments.append({"start":start,"end":end,"speaker":person})
-segments.sort(key=lambda s:s["start"])
-if len({s["speaker"] for s in segments})<3:
- raise SystemExit("Independent headset diarization produced fewer than three participant labels.")
+for speaker in ["A","B","C","D"]:
+ path=root/f"ES2010a.{speaker}.segments.xml"
+ tree=ET.parse(path)
+ for node in tree.getroot().iter():
+  if node.tag.split("}")[-1]!="segment":
+   continue
+  start=node.attrib.get("transcriber_start") or node.attrib.get("starttime")
+  end=node.attrib.get("transcriber_end") or node.attrib.get("endtime")
+  try:
+   start,end=float(start),float(end)
+  except (TypeError,ValueError):
+   continue
+  if start>=0 and end>start:
+   segments.append({"start":start,"end":end,"speaker":speaker})
+segments.sort(key=lambda x:x["start"])
+speakers={s["speaker"] for s in segments}
+if speakers!={"A","B","C","D"}:
+ raise SystemExit(f"Manual AMI reference did not include all four participants: {sorted(speakers)}")
+if len(segments)<20:
+ raise SystemExit(f"Unexpectedly few manual speaker segments: {len(segments)}")
 (root/"speakers.json").write_text(json.dumps({"segments":segments},indent=2),encoding="utf-8")
+mapping={
+ "A":{"participant":"PM","camera":"Closeup4","quadrant":"bottom-right"},
+ "B":{"participant":"ID","camera":"Closeup2","quadrant":"top-right"},
+ "C":{"participant":"UI","camera":"Closeup3","quadrant":"bottom-left"},
+ "D":{"participant":"ME","camera":"Closeup1","quadrant":"top-left"}
+}
+(root/"reference-identities.json").write_text(json.dumps(mapping,indent=2),encoding="utf-8")
 def stamp(t):
  ms=round(max(0,t)*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
  return f"{h:02}:{m:02}:{s:02},{ms:03}"
@@ -80,27 +114,21 @@ for s in segments:
  if s["end"]-s["start"]>=0.08:
   blocks.append(f"{len(blocks)+1}\n{stamp(s['start'])} --> {stamp(s['end'])}\nSpeech {s['speaker']}\n")
 (root/"speech-activity.srt").write_text("\n".join(blocks),encoding="utf-8")
-print(f"Prepared {len(segments)} independently channel-labelled speaker intervals across {len(set(s['speaker'] for s in segments))} participants.")
+print(f"Loaded {len(segments)} manually annotated speech turns across participants {','.join(sorted(speakers))}.")
 PY
 
-# Four synchronized close-ups form a 2x2 meeting view. Quadrants have known
-# participant identities from the official AMI camera/channel map.
+# Four synchronized close-ups form a 2x2 mosaic:
+# Closeup1 (D), Closeup2 (B), Closeup3 (C), Closeup4 (A).
 ffmpeg -hide_banner -loglevel error -y \
   -i "$WORK/ES2010a.Closeup1.avi" -i "$WORK/ES2010a.Closeup2.avi" \
   -i "$WORK/ES2010a.Closeup3.avi" -i "$WORK/ES2010a.Closeup4.avi" \
   -filter_complex "[0:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v0];[1:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v1];[2:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v2];[3:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v3];[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|320_0|0_240|320_240[v]" \
   -map "[v]" -an -c:v libx264 -preset ultrafast -crf 28 -pix_fmt yuv420p "$WORK/four-person-mosaic.mp4"
 
-# Mix the four mapped headsets so the AV input has actual audio; diarization
-# labels remain separately sourced from each participant's headset channel.
-ffmpeg -hide_banner -loglevel error -y \
-  -i "$WORK/ES2010a.Headset-0.wav" -i "$WORK/ES2010a.Headset-1.wav" \
-  -i "$WORK/ES2010a.Headset-2.wav" -i "$WORK/ES2010a.Headset-3.wav" \
-  -filter_complex "[0:a][1:a][2:a][3:a]amix=inputs=4:duration=longest:normalize=0,alimiter=limit=0.95[a]" \
-  -map "[a]" -c:a pcm_s16le -ar 16000 -ac 1 "$WORK/headset-mix.wav"
-ffmpeg -hide_banner -loglevel error -y -i "$WORK/four-person-mosaic.mp4" -i "$WORK/headset-mix.wav" \
-  -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 128k -shortest "$WORK/four-person-paired.mp4"
-
+# Pair the actual synchronized headset mix with the four-person video.
+ffmpeg -hide_banner -loglevel error -y -i "$WORK/four-person-mosaic.mp4" \
+  -i "$WORK/ES2010a.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
+  -c:v copy -c:a aac -b:a 128k -shortest "$WORK/four-person-paired.mp4"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$WORK/four-person-paired.mp4" | sort | tr '\n' ' ')"
 if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
  echo "Multi-person paired input is missing a stream: $streams"
@@ -120,13 +148,14 @@ if [[ "$status" -ne 0 ]]; then
 fi
 test -s "$OUTPUT/clip_01.mp4"
 
-# Score confident quadrant votes against the independently published mapping.
+# Compare confident face-to-quadrant votes with the independently labelled
+# camera positions. Inconclusive remains a valid benchmark outcome, not a pass.
 python3 - "$LOG" "$WORK/benchmark-result.txt" <<'PY'
 import re,sys
 from collections import defaultdict
 from pathlib import Path
 log=Path(sys.argv[1]).read_text(errors="replace")
-expected={"ME":"top-left","ID":"top-right","UI":"bottom-left","PM":"bottom-right"}
+expected={"D":"top-left","B":"top-right","C":"bottom-left","A":"bottom-right"}
 votes=defaultdict(lambda:defaultdict(int))
 for speaker,quadrant,count in re.findall(r"identity-vote speaker=(\w+) quadrant=(\w+-\w+) votes=(\d+)",log):
  if speaker in expected: votes[speaker][quadrant]+=int(count)
@@ -145,4 +174,4 @@ else:
 Path(sys.argv[2]).write_text(f"{result}\nparticipants_with_votes={covered}/4\ncorrect_quadrant_votes={correct}\ntotal_quadrant_votes={total}\nquadrant_vote_accuracy={accuracy:.4f}\n",encoding="utf-8")
 print(Path(sys.argv[2]).read_text())
 PY
-echo "Multi-person benchmark uses channel-derived speaker labels and the official AMI camera map; it is not a human frame-by-frame annotation study."
+echo "Reference labels are manually transcribed AMI speaker turns plus the official session-specific camera/participant map. This is not a human frame-by-frame face annotation study."
