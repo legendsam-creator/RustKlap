@@ -1005,6 +1005,7 @@ fn face_tracking_crop_expression(
     struct FrameFace {
         id: u32,
         center: f64,
+        center_y: f64,
         area: f64,
         mouth_motion: f64,
     }
@@ -1040,7 +1041,12 @@ fn face_tracking_crop_expression(
         .arg(&frame_pattern)
         .output()?;
     if !extraction.status.success() {
-        let _ = fs::remove_dir_all(&frame_dir);
+        for (speaker, votes) in &identity_votes {
+        for (quadrant, count) in votes {
+            eprintln!("[speaker-framing] identity-vote speaker={} quadrant={} votes={}", speaker, quadrant, count);
+        }
+    }
+    let _ = fs::remove_dir_all(&frame_dir);
         return Err(format!(
             "FFmpeg could not extract speaker-aware framing frames: {}",
             String::from_utf8_lossy(&extraction.stderr)
@@ -1080,6 +1086,7 @@ fn face_tracking_crop_expression(
     let mut face_observations_total = 0usize;
     let mut eligible_motion_samples = 0usize;
     let mut max_mouth_motion = 0.0f64;
+    let mut identity_votes: HashMap<String, HashMap<&'static str, usize>> = HashMap::new();
     let mut speaker_face_assignments: HashMap<String, SpeakerFaceAssignment> = HashMap::new();
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
@@ -1140,6 +1147,7 @@ fn face_tracking_crop_expression(
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
+                center_y: (face.rect.center().1 as f64 / frame.height() as f64).clamp(0.0, 1.0),
                 area: area as f64,
                 mouth_motion: if dialogue_active { motion } else { 0.0 },
             });
@@ -1204,6 +1212,15 @@ fn face_tracking_crop_expression(
                     }
                     previous_speaker = Some(speaker.id);
                     chosen = speaker;
+                    if let Some(label) = diarized_speaker {
+                        let quadrant = match (speaker.center < 0.5, speaker.center_y < 0.5) {
+                            (true, true) => "top-left",
+                            (false, true) => "top-right",
+                            (true, false) => "bottom-left",
+                            (false, false) => "bottom-right",
+                        };
+                        *identity_votes.entry(label.to_string()).or_default().entry(quadrant).or_default() += 1;
+                    }
                     confident_speaker_samples += 1;
                 } else {
                     previous_speaker = None;
