@@ -1142,7 +1142,8 @@ fn face_tracking_crop_expression(
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
-                center_y: (face.rect.center().1 as f64 / frame.height() as f64).clamp(0.0, 1.0),
+                center_y: (face.rect.center().1 as f64 / frame.height() as f64)
+                    .clamp(0.0, 1.0),
                 area: area as f64,
                 mouth_motion: if dialogue_active { motion } else { 0.0 },
             });
@@ -1214,7 +1215,8 @@ fn face_tracking_crop_expression(
                             (true, false) => "bottom-left",
                             (false, false) => "bottom-right",
                         };
-                        *identity_votes.entry(label.to_string()).or_default().entry(quadrant).or_default() += 1;
+                        let votes = identity_votes.entry(label.to_string()).or_default();
+                        *votes.entry(quadrant).or_default() += 1;
                     }
                     confident_speaker_samples += 1;
                 } else {
@@ -1255,8 +1257,12 @@ fn face_tracking_crop_expression(
 
     eprintln!(
         "[speaker-framing] Diagnostics clip {index:02}: frames={}, dialogue_active_frames={}, face_observations={}, motion_samples_over_threshold={}, max_mouth_motion={:.3}, confident_speaker_samples={}.",
-        frames.len(), dialogue_active_frames, face_observations_total,
-        eligible_motion_samples, max_mouth_motion, confident_speaker_samples
+        frames.len(),
+        dialogue_active_frames,
+        face_observations_total,
+        eligible_motion_samples,
+        max_mouth_motion,
+        confident_speaker_samples
     );
     let using_speaker_path = confident_speaker_samples >= 3;
     let mut observations = if using_speaker_path {
