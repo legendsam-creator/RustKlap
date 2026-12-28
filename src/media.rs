@@ -5,6 +5,10 @@ use std::sync::OnceLock;
 
 static VIDEO_ENCODER: OnceLock<Result<&'static str, String>> = OnceLock::new();
 
+/// Keep the default runtime predictable on low-memory, low-core laptops.
+pub(crate) const FFMPEG_THREADS: &str = "1";
+pub(crate) const FFMPEG_FILTER_THREADS: &str = "1";
+
 fn has_encoder(encoder_list: &str, encoder: &str) -> bool {
     encoder_list.lines().any(|line| {
         let mut fields = line.split_whitespace();
@@ -70,6 +74,12 @@ pub(crate) fn video_encoder_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_resource_thread_budget_is_single_threaded() {
+        assert_eq!(FFMPEG_THREADS, "1");
+        assert_eq!(FFMPEG_FILTER_THREADS, "1");
+    }
 
     #[test]
     fn prefers_h264_when_available() {

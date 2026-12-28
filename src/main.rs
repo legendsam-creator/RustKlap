@@ -256,7 +256,7 @@ fn detect_scene_boundaries(input: &Path) -> Result<Vec<f64>, Box<dyn Error>> {
     // Sample at 2 fps before evaluating FFmpeg's scene score to limit the
     // extra decode workload. This is a boundary hint, not frame-perfect editing.
     let output = Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-i"])
+        .args(["-hide_banner", "-nostats", "-loglevel", "info", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-i"])
         .arg(input)
         .args([
             "-an",
@@ -846,7 +846,7 @@ fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Resu
 
     let wav_path = output.join("rustklap-audio-16k.wav");
     let audio = Command::new("ffmpeg")
-        .args(["-y", "-i"])
+        .args(["-y", "-threads", crate::media::FFMPEG_THREADS, "-i"])
         .arg(input)
         .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
         .arg(&wav_path)
@@ -861,6 +861,8 @@ fn transcribe(input: &Path, output: &Path, model: &Path, language: &str) -> Resu
 
     let base = output.join("rustklap-transcript");
     let result = Command::new(&whisper_cli)
+        .arg("-t")
+        .arg("1")
         .arg("-m")
         .arg(model)
         .arg("-l")
@@ -1019,7 +1021,7 @@ fn face_tracking_crop_expression(
     let frame_pattern = frame_dir.join("frame_%05d.pgm");
     let duration = candidate.end - candidate.start;
     let extraction = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-ss"])
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-ss"])
         .arg(format!("{:.3}", candidate.start))
         .arg("-i")
         .arg(input)
@@ -1342,7 +1344,7 @@ fn render_clip(
         let base_name = format!("base_{index:02}.mp4");
         let base_result = Command::new("ffmpeg")
             .current_dir(output)
-            .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-ss"])
             .arg(format!("{:.3}", candidate.start))
             .arg("-i")
             .arg(input)
@@ -1352,6 +1354,7 @@ fn render_clip(
             .arg("setsar=1")
             .args(["-r", "30"])
             .args(&crate::media::video_encoder_args("24", video_bitrate)?)
+            .args(["-threads", crate::media::FFMPEG_THREADS])
             .args([
                 "-pix_fmt",
                 "yuv420p",
@@ -1375,7 +1378,7 @@ fn render_clip(
         let final_filter = format!("{crop_filter},{subtitle_filter}");
         Command::new("ffmpeg")
             .current_dir(output)
-            .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
+            .args(["-hide_banner", "-loglevel", "warning", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-i"])
             .arg(&base_name)
             .arg("-vf")
             .arg(&final_filter)

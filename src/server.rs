@@ -659,7 +659,7 @@ fn handle_connection(
             let temp_path = output_dir.join(&temp_name);
             let render = Command::new("ffmpeg")
                 .current_dir(&output_dir)
-                .args(["-hide_banner", "-loglevel", "warning", "-y", "-ss"])
+                .args(["-hide_banner", "-loglevel", "warning", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-ss"])
                 .arg(format!("{trim_start:.3}"))
                 .arg("-i")
                 .arg(&base_path)
@@ -669,6 +669,7 @@ fn handle_connection(
                 .arg(&render_filter)
                 .args(["-r", "30"])
                 .args(&crate::media::video_encoder_args("24", video_bitrate)?)
+                .args(["-threads", crate::media::FFMPEG_THREADS])
                 .args([
                     "-pix_fmt",
                     "yuv420p",
@@ -857,9 +858,9 @@ fn handle_connection(
                 let mut command = Command::new("ffmpeg");
                 command
                     .current_dir(&output_dir)
-                    .args(["-hide_banner", "-loglevel", "warning", "-y"]);
+                    .args(["-hide_banner", "-loglevel", "warning", "-y", "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-filter_complex_threads", crate::media::FFMPEG_FILTER_THREADS]);
                 for name in &names {
-                    command.arg("-i").arg(name);
+                    command.args(["-threads", crate::media::FFMPEG_THREADS, "-i"]).arg(name);
                 }
                 command.arg("-filter_complex").arg(filter_graph);
                 command.arg("-map").arg(format!("[{video_label}]"));
@@ -869,7 +870,7 @@ fn handle_connection(
                     command.arg("-an");
                 }
                 let video_args = crate::media::video_encoder_args("20", video_bitrate)?;
-                command.args(&video_args).args(["-pix_fmt", "yuv420p"]);
+                command.args(&video_args).args(["-threads", crate::media::FFMPEG_THREADS, "-pix_fmt", "yuv420p"]);
                 if expected_audio.unwrap_or(false) {
                     command.args(["-c:a", "aac", "-b:a", "160k"]);
                 }
@@ -1414,7 +1415,7 @@ fn render_split_part(
     let video_bitrate = if width >= 1080 { "8M" } else { "5M" };
     let mut command = Command::new("ffmpeg");
     command
-        .args(["-hide_banner", "-loglevel", "warning", "-y", "-i"])
+        .args(["-hide_banner", "-loglevel", "warning", "-y", "-threads", crate::media::FFMPEG_THREADS, "-filter_threads", crate::media::FFMPEG_FILTER_THREADS, "-i"])
         .arg(input_path)
         .arg("-ss")
         .arg(format!("{start_seconds:.3}"))
@@ -1430,7 +1431,7 @@ fn render_split_part(
         .map_err(|error| error.to_string())?;
     let output = command
         .args(&video_args)
-        .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+        .args(["-threads", crate::media::FFMPEG_THREADS, "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
         .arg(output_path)
         .output()
         .map_err(|error| error.to_string())?;

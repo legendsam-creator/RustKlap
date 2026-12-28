@@ -159,7 +159,7 @@ Alternatively set `RUSTKLAP_WHISPER_MODEL` in the environment.
 
 ## Windows package
 
-GitHub Actions builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation and package inspection run in CircleCI; native Windows runtime testing is still required.
+GitHub Actions builds a Windows x64 portable package at `dist/RustKlap-windows-x64.zip`. It contains RustKlap, the double-click launcher, FFmpeg and FFprobe executables, their required shared DLLs, and FFmpeg LGPL notices. The pinned FFmpeg archive is SHA-256 verified during packaging. The launcher puts the bundled media and speech runtime first on PATH. The multilingual model is included in the ZIP; no separate installation or first-run download is needed. Cross-compilation, model verification, and native Windows runtime acceptance tests run in GitHub Actions.
 
 ## Output files
 
