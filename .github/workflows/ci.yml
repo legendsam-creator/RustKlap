@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rustklap-v2-${{ github.workflow }}-${{ github.ref }}
@@ -200,3 +200,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Publish verified GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rustklap-native-${{ github.run_number }}
+          name: RustKlap Windows x64 Native ${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            dist/RustKlap-windows-x64-native.zip
+            dist/RustKlap-windows-x64-native.zip.sha256

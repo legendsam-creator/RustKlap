@@ -53,6 +53,10 @@ Copy-Item $target (Join-Path $stage "RustKlap.exe")
 Copy-Item (Join-Path $PSScriptRoot "run-rustklap-studio.bat") $stage
 Copy-Item (Join-Path $PSScriptRoot "check-prerequisites.ps1") $stage
 Copy-Item (Join-Path $root "LICENSE") $stage
+$releaseDocs = Join-Path $stage "Documentation"
+New-Item -ItemType Directory -Force -Path $releaseDocs | Out-Null
+Copy-Item (Join-Path $root "docs\DIARIZATION-TEST-DATA.md") $releaseDocs
+Copy-Item (Join-Path $root "docs\SPEAKER-FACE-MATCHING-LIMITATIONS.md") $releaseDocs
 
 $ffmpegZip = Get-VerifiedDownload $ffmpegUrl (Join-Path $downloads $ffmpegArchive) $ffmpegHash
 $ffmpegExtract = Join-Path $downloads "ffmpeg"
@@ -201,7 +205,9 @@ $requiredInZip = @(
     "Whisper-Licenses\\LICENSE",
     "Diarization-Licenses\\SHERPA-ONNX-LICENSE",
     "Diarization-Licenses\\PYANNOTE-SEGMENTATION-LICENSE",
-    "Diarization-Licenses\\3D-SPEAKER-APACHE-2.0.txt"
+    "Diarization-Licenses\\3D-SPEAKER-APACHE-2.0.txt",
+    "Documentation\\DIARIZATION-TEST-DATA.md",
+    "Documentation\\SPEAKER-FACE-MATCHING-LIMITATIONS.md"
 )
 foreach ($required in $requiredInZip) {
     if (-not (Test-Path (Join-Path $verifyDir $required) -PathType Leaf)) { throw "ZIP verification failed; missing $required" }
