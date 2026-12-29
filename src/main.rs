@@ -706,8 +706,8 @@ fn assign_speaker_camera_quadrants(
         speaker_index: usize,
         used: u8,
         total: f64,
-        current: &mut Vec<usize>,
-        best: &mut Option<(f64, Vec<usize>)>,
+        current: &mut Vec<Option<usize>>,
+        best: &mut Option<(f64, Vec<Option<usize>>)>,
     ) {
         if speaker_index == scores.len() {
             if best.as_ref().is_none_or(|(best_score, _)| total > *best_score) {
@@ -715,16 +715,25 @@ fn assign_speaker_camera_quadrants(
             }
             return;
         }
+
+        // Only a positive, sufficiently separated motion signal is allowed to
+        // claim a camera. Weak speakers remain unassigned instead of stealing
+        // a quadrant from another participant through a forced permutation.
         for quadrant_index in 0..4 {
             let bit = 1_u8 << quadrant_index;
             let score = scores[speaker_index][quadrant_index];
-            if used & bit != 0 || !score.is_finite() {
+            if used & bit != 0 || !score.is_finite() || score <= 0.05 {
                 continue;
             }
-            current.push(quadrant_index);
+            current.push(Some(quadrant_index));
             search(scores, speaker_index + 1, used | bit, total + score, current, best);
             current.pop();
         }
+
+        // Explicitly consider "no confident camera assignment" for this label.
+        current.push(None);
+        search(scores, speaker_index + 1, used, total, current, best);
+        current.pop();
     }
 
     let mut best = None;
@@ -736,10 +745,8 @@ fn assign_speaker_camera_quadrants(
     speakers
         .into_iter()
         .zip(assignment)
-        .enumerate()
-        .filter_map(|(speaker_index, (speaker, quadrant_index))| {
-            (scores[speaker_index][quadrant_index] > 0.05)
-                .then_some((speaker, CAMERA_QUADRANTS[quadrant_index]))
+        .filter_map(|(speaker, quadrant_index)| {
+            quadrant_index.map(|index| (speaker, CAMERA_QUADRANTS[index]))
         })
         .collect()
 }
@@ -2280,6 +2287,107 @@ mod caption_tests {
         assert_eq!(assignments.get("C"), Some(&"bottom-left"));
         assert_eq!(assignments.get("D"), Some(&"top-left"));
         assert_eq!(assignments.values().copied().collect::<std::collections::HashSet<_>>().len(), 4);
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_camera_face_ignores_transient_larger_false_tracks() {
+        let mut tracks = HashMap::new();
+        tracks.insert(
+            11,
+            FaceTrackSummary {
+                total_area: 80.0 * 2_500.0,
+                observations: (0..80).map(|i| (i as f64 * 0.25, 0.35)).collect(),
+                quadrant_observations: [("bottom-left", 76)].into_iter().collect(),
+                quadrant_area: [("bottom-left", 76.0 * 2_500.0)].into_iter().collect(),
+            },
+        );
+        // A much larger but short-lived false detection cannot win by area.
+        tracks.insert(
+            22,
+            FaceTrackSummary {
+                total_area: 8.0 * 9_000.0,
+                observations: (0..8).map(|i| (i as f64 * 0.25, 0.35)).collect(),
+                quadrant_observations: [("bottom-left", 8)].into_iter().collect(),
+                quadrant_area: [("bottom-left", 8.0 * 9_000.0)].into_iter().collect(),
+            },
+        );
+        // A persistent track that spends most of its time in another quadrant
+        // is rejected as a camera-position identity candidate.
+        tracks.insert(
+            33,
+            FaceTrackSummary {
+                total_area: 60.0 * 1_800.0,
+                observations: (0..60).map(|i| (i as f64 * 0.25, 0.35)).collect(),
+                quadrant_observations: [
+                    ("bottom-left", 18),
+                    ("top-left", 42),
+                ].into_iter().collect(),
+                quadrant_area: [
+                    ("bottom-left", 18.0 * 1_800.0),
+                    ("top-left", 42.0 * 1_800.0),
+                ].into_iter().collect(),
+            },
+        );
+
+        let selected = select_primary_face_tracks(&tracks, 20, 0.80);
+        assert_eq!(selected.get("bottom-left"), Some(&11));
+        assert!(!selected.contains_key("top-left"));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_camera_face_rejects_tracks_that_hop_between_quadrants() {
+        let mut tracks = HashMap::new();
+        tracks.insert(
+            7,
+            FaceTrackSummary {
+                total_area: 40.0 * 2_000.0,
+                observations: (0..40).map(|i| (i as f64 * 0.25, 0.4)).collect(),
+                quadrant_observations: [
+                    ("top-left", 20),
+                    ("bottom-left", 20),
+                ].into_iter().collect(),
+                quadrant_area: [
+                    ("top-left", 20.0 * 2_000.0),
+                    ("bottom-left", 20.0 * 2_000.0),
+                ].into_iter().collect(),
+            },
+        );
+        assert!(select_primary_face_tracks(&tracks, 15, 0.80).is_empty());
+    }
+
+    #[test]
+    fn global_camera_assignment_leaves_a_weak_speaker_unassigned() {
+        let evidence_for = |active: f64, inactive: f64| SpeakerQuadrantEvidence {
+            active_motion_sum: active * 12.0,
+            active_frames: 12,
+            inactive_motion_sum: inactive * 12.0,
+            inactive_frames: 12,
+        };
+        let mut evidence = HashMap::new();
+        evidence.insert(
+            "weak".to_string(),
+            [
+                ("top-left", evidence_for(1.0, 3.0)),
+                ("top-right", evidence_for(1.0, 2.0)),
+                ("bottom-left", evidence_for(0.5, 2.0)),
+                ("bottom-right", evidence_for(0.5, 2.0)),
+            ].into_iter().collect(),
+        );
+        evidence.insert(
+            "speaker_b".to_string(),
+            [
+                ("top-left", evidence_for(1.0, 1.0)),
+                ("top-right", evidence_for(7.0, 1.0)),
+                ("bottom-left", evidence_for(1.0, 1.0)),
+                ("bottom-right", evidence_for(1.0, 1.0)),
+            ].into_iter().collect(),
+        );
+
+        let assignments = assign_speaker_camera_quadrants(&evidence);
+        assert!(!assignments.contains_key("weak"));
+        assert_eq!(assignments.get("speaker_b"), Some(&"top-right"));
     }
 
     #[test]
