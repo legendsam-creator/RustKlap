@@ -242,7 +242,7 @@ jobs:
             dist/ami-multiperson-benchmark/*.srt
             dist/ami-multiperson-benchmark/*.log
             dist/ami-multiperson-benchmark/benchmark-result.txt
-            dist/ami-multiperson-benchmark/rustklap-output/clip_01.mp4
+            dist/ami-multiperson-benchmark/rustklap-output/shared/clip_01.mp4
           if-no-files-found: warn
           retention-days: 7
           compression-level: 1
