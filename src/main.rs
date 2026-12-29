@@ -1494,7 +1494,6 @@ fn face_tracking_crop_expression(
     let mut identity_votes: HashMap<String, HashMap<&'static str, usize>> = HashMap::new();
     let mut previous_label: Option<String> = None;
     let mut last_center_by_speaker: HashMap<String, f64> = HashMap::new();
-    let mut last_crop_center = 0.5_f64;
     for observation in frame_observations {
         let mut chosen_center = None;
         if let Some(label) = observation.diarized_speaker.as_deref() {
@@ -1549,8 +1548,7 @@ fn face_tracking_crop_expression(
                 .map(|face| face.center);
         }
         let center = chosen_center.unwrap_or(observation.fallback_center).clamp(0.0, 1.0);
-        last_crop_center = center;
-        crop_path.push((observation.timestamp, last_crop_center));
+        crop_path.push((observation.timestamp, center));
     }
 
     for (speaker, votes) in &identity_votes {
