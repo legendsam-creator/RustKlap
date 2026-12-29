@@ -620,6 +620,15 @@ fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> 
 
 const CAMERA_QUADRANTS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
+fn camera_quadrant(center_x: f64, center_y: f64) -> &'static str {
+    match (center_x < 0.5, center_y < 0.5) {
+        (true, true) => "top-left",
+        (false, true) => "top-right",
+        (true, false) => "bottom-left",
+        (false, false) => "bottom-right",
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct SpeakerQuadrantEvidence {
     active_motion_sum: f64,
@@ -1587,14 +1596,12 @@ fn face_tracking_crop_expression(
             confident_speaker_samples
         );
         eprintln!(
-            "[speaker-framing] Decision diagnostics clip {index:02}: distinct_speakers={}, speaker_label_changes={}, overlapping_speech_frames={}, ambiguous_motion_frames={}, assignment_pending_frames={}, assignment_retained_frames={}, assignment_new_frames={}.",
+            "[speaker-framing] Decision diagnostics clip {index:02}: distinct_speakers={}, speaker_label_changes={}, overlapping_speech_frames={}, camera_assignments={}, confident_speaker_samples={}.",
             distinct_speaker_labels.len(),
             speaker_label_changes,
             overlapping_speech_frames,
-            ambiguous_motion_frames,
-            assignment_pending_frames,
-            assignment_retained_frames,
-            assignment_new_frames
+            speaker_quadrants.len(),
+            confident_speaker_samples
         );
         eprintln!(
             "[speaker-framing] No persistent face was detected in clip {index:02}; using manual crop focus."
