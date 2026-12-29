@@ -561,7 +561,13 @@ fn stable_speaker_face_id(
     let mut ranked = candidates
         .iter()
         .copied()
-        .filter(|(_, score)| score.is_finite() && *score >= min_motion)
+        .filter(|(face_id, score)| {
+            score.is_finite()
+                && *score >= min_motion
+                && assignments.iter().all(|(owner, assignment)| {
+                    owner == speaker || assignment.face_id != Some(*face_id)
+                })
+        })
         .collect::<Vec<_>>();
     ranked.sort_by(|left, right| {
         right.1.partial_cmp(&left.1).unwrap_or(std::cmp::Ordering::Equal)
@@ -939,19 +945,21 @@ fn build_crop_x_expression(samples: &[(f64, f64)]) -> String {
 fn face_region_signature(
     frame: &rsface::image::GrayImage,
     face: &rsface::face::Detection,
+    x_start: f64,
+    x_end: f64,
     y_start: f64,
     y_end: f64,
     columns: usize,
     rows: usize,
 ) -> Vec<u8> {
-    let x_start = face.x as f64 + face.w as f64 * 0.20;
-    let x_end = face.x as f64 + face.w as f64 * 0.80;
+    let x_left = face.x as f64 + face.w as f64 * x_start;
+    let x_right = face.x as f64 + face.w as f64 * x_end;
     let y_top = face.y as f64 + face.h as f64 * y_start;
     let y_bottom = face.y as f64 + face.h as f64 * y_end;
     let mut samples = Vec::with_capacity(columns * rows);
     for row in 0..rows {
         for column in 0..columns {
-            let x = (x_start + (column as f64 + 0.5) / columns as f64 * (x_end - x_start))
+            let x = (x_left + (column as f64 + 0.5) / columns as f64 * (x_right - x_left))
                 .round() as usize;
             let y = (y_top + (row as f64 + 0.5) / rows as f64 * (y_bottom - y_top))
                 .round() as usize;
@@ -1014,7 +1022,8 @@ fn face_tracking_crop_expression(
     }
 
     #[derive(Clone)]
-    struct PreviousFaceRegions {
+    struct TimedFaceRegions {
+        timestamp: f64,
         mouth: Vec<u8>,
         control: Vec<u8>,
     }
@@ -1028,10 +1037,13 @@ fn face_tracking_crop_expression(
         mouth_motion: f64,
     }
 
-    // 2 fps gives mouth movement a usable temporal signal without decoding
-    // every frame. Frames are downscaled before the CPU-only Haar scan.
-    const SAMPLE_INTERVAL: f64 = 0.5;
+    // Sample at 4 fps to reduce temporal aliasing of speech movements. Scores
+    // compare signatures separated by approximately 0.5 seconds, preserving
+    // the established motion scale and confidence threshold.
+    const SAMPLE_INTERVAL: f64 = 0.25;
     const MIN_MOUTH_MOTION: f64 = 2.8;
+    const MOTION_REFERENCE_MIN_GAP: f64 = 0.45;
+    const MOTION_REFERENCE_MAX_GAP: f64 = 0.75;
     let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
     if frame_dir.exists() {
         fs::remove_dir_all(&frame_dir)?;
@@ -1048,7 +1060,7 @@ fn face_tracking_crop_expression(
         .arg(format!("{duration:.3}"))
         .args([
             "-vf",
-            "fps=2,scale=480:-2:flags=area,format=gray",
+            "fps=4,scale=480:-2:flags=area,format=gray",
             "-start_number",
             "0",
             "-c:v",
@@ -1091,11 +1103,14 @@ fn face_tracking_crop_expression(
             .with_equalize_hist(true),
     );
     let mut tracker = FaceTracker::new(TrackerConfig {
-        max_age: 2,
+        // At 4 fps, six missed frames represent 1.5 seconds. Static close-up
+        // views can briefly lose Haar detections without changing identity.
+        max_age: 6,
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, TrackSummary> = HashMap::new();
-    let mut previous_regions: HashMap<u32, PreviousFaceRegions> = HashMap::new();
+    let mut previous_regions: HashMap<u32, std::collections::VecDeque<TimedFaceRegions>> =
+        HashMap::new();
     let mut crop_path: Vec<(f64, f64)> = Vec::new();
     let mut previous_speaker: Option<u32> = None;
     let mut confident_speaker_samples = 0usize;
@@ -1170,20 +1185,33 @@ fn face_tracking_crop_expression(
             }
             usable_face_observations += 1;
             let center = face.rect.center().0 as f64 / frame.width() as f64;
-            let mouth = face_region_signature(&frame, &face.rect, 0.56, 0.88, 8, 4);
-            let control = face_region_signature(&frame, &face.rect, 0.24, 0.48, 8, 3);
-            let motion = previous_regions
-                .insert(
-                    face.id,
-                    PreviousFaceRegions {
-                        mouth: mouth.clone(),
-                        control: control.clone(),
-                    },
-                )
+            // The central lower-face patch concentrates samples around the
+            // lips. The upper-face patch remains a control for head/camera motion.
+            let mouth = face_region_signature(&frame, &face.rect, 0.30, 0.70, 0.56, 0.88, 10, 6);
+            let control = face_region_signature(&frame, &face.rect, 0.20, 0.80, 0.22, 0.48, 8, 3);
+            let history = previous_regions.entry(face.id).or_default();
+            let motion = history
+                .iter()
+                .rev()
+                .find(|previous| {
+                    let gap = timestamp - previous.timestamp;
+                    (MOTION_REFERENCE_MIN_GAP..=MOTION_REFERENCE_MAX_GAP).contains(&gap)
+                })
                 .map(|previous| {
                     lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
                 })
                 .unwrap_or(0.0);
+            history.push_back(TimedFaceRegions {
+                timestamp,
+                mouth,
+                control,
+            });
+            while history
+                .front()
+                .is_some_and(|sample| timestamp - sample.timestamp > 1.5)
+            {
+                history.pop_front();
+            }
 
             max_mouth_motion = max_mouth_motion.max(motion);
             if dialogue_active && motion >= MIN_MOUTH_MOTION {
@@ -1837,6 +1865,25 @@ mod caption_tests {
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), None);
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), None);
         assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_0", &candidates, 2.8), Some(11));
+    }
+
+    #[test]
+    fn different_speaker_labels_cannot_claim_the_same_face_track() {
+        let mut assignments = std::collections::HashMap::new();
+        let candidates = [(11, 12.0), (22, 10.0)];
+        for _ in 0..3 {
+            let _ = stable_speaker_face_id(&mut assignments, "speaker_a", &candidates, 2.8);
+        }
+        assert_eq!(
+            stable_speaker_face_id(&mut assignments, "speaker_a", &candidates, 2.8),
+            Some(11)
+        );
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_b", &candidates, 2.8), None);
+        assert_eq!(stable_speaker_face_id(&mut assignments, "speaker_b", &candidates, 2.8), None);
+        assert_eq!(
+            stable_speaker_face_id(&mut assignments, "speaker_b", &candidates, 2.8),
+            Some(22)
+        );
     }
 
     #[test]
