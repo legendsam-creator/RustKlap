@@ -53,10 +53,36 @@ done
 download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
 
 # AMI camera recordings can end at slightly different points. Validate the
-# common overlap instead of rejecting a valid session because one camera
-# stopped earlier. All source files begin at the session timeline origin;
-# the mosaic and paired audio are explicitly clipped to this shared interval.
-COMMON_DURATION="$(python3 - "$WORK" "$COMMON_DURATION" <<'PY'
+# shared timeline interval, then constrain reference turns to that interval.
+COMMON_DURATION="$(python3 - "$WORK" <<'PY'
+import subprocess,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+cameras=[]
+for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
+ p=root/f"ES2010a.{name}.avi"
+ d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
+ cameras.append((name,d))
+p=root/"ES2010a.Mix-Headset.wav"
+audio=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
+common=min(d for _,d in cameras)
+spread=max(d for _,d in cameras)-common
+if common<60:
+ raise SystemExit(f"AMI common camera overlap is unexpectedly short: {cameras}")
+if spread>15.0:
+ raise SystemExit(f"AMI camera duration spread exceeds 15 seconds; synchronization needs review: {cameras}")
+if audio+0.25<common:
+ raise SystemExit(f"AMI headset audio does not cover the common camera interval: audio={audio:.2f}s cameras={cameras}")
+print(f"{common:.3f}")
+print("Validated common overlap:",", ".join(f"{n}={d:.2f}s" for n,d in cameras),f"audio={audio:.2f}s",file=sys.stderr)
+PY
+)"
+test -n "$COMMON_DURATION"
+echo "Using synchronized common interval: \${COMMON_DURATION}s"
+
+# Convert AMI's manual speaker-turn annotations to the same bounded interval
+# used by the mosaic and paired headset audio.
+python3 - "$WORK" "$COMMON_DURATION" <<'PY'
 import json,math,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 root=Path(sys.argv[1])
@@ -103,15 +129,16 @@ mapping={
 }
 (root/"reference-identities.json").write_text(json.dumps(mapping,indent=2),encoding="utf-8")
 def stamp(t):
- ms=round(max(0,t)*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
- return f"{h:02}:{m:02}:{s:02},{ms:03}"
+ ms=round(max(0,t)*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
+ return f"{h:02}:{m:02}:{sec:02},{ms:03}"
 blocks=[]
-for s in segments:
- blocks.append(f"{len(blocks)+1}\n{stamp(s['start'])} --> {stamp(s['end'])}\nSpeech {s['speaker']}\n")
+for item in segments:
+ blocks.append(f"{len(blocks)+1}\n{stamp(item['start'])} --> {stamp(item['end'])}\nSpeech {item['speaker']}\n")
 (root/"speech-activity.srt").write_text("\n".join(blocks),encoding="utf-8")
 print(f"Loaded {len(segments)} in-range manually annotated speech turns across participants {','.join(sorted(speakers))}.")
 print(f"Boundary normalization: clipped={trimmed}, discarded_after_video_end_or_too_short={discarded}, video_duration={media_duration:.3f}s.")
 PY
+
 # Four synchronized close-ups form a 2x2 mosaic:
 # Closeup1 (D), Closeup2 (B), Closeup3 (C), Closeup4 (A).
 ffmpeg -hide_banner -loglevel error -y \
