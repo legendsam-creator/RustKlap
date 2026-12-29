@@ -1432,7 +1432,7 @@ fn face_tracking_crop_expression(
                         MIN_MOUTH_MOTION,
                     );
                     match selected_id {
-                        Some(id) if previous_face_id == Some(id) => assignment_retained_frames += 1,
+                        Some((id, _)) if previous_face_id == Some(id) => assignment_retained_frames += 1,
                         Some(_) => assignment_new_frames += 1,
                         None if !clearly_dominant => ambiguous_motion_frames += 1,
                         None => assignment_pending_frames += 1,
