@@ -167,6 +167,69 @@ def stamp(t):
  sec,ms=divmod(ms,1000)
  return f"{h:02}:{m:02}:{sec:02},{ms:03}"
 
+# Select one shared interval containing sufficient exclusive speech from all
+# four participants. RustKlap must see every label in the same render so the
+# cross-speaker face/camera ownership state is exercised rather than reset.
+window_seconds=45.0
+best_window=None
+for start in range(0, max(1, int(media_duration-window_seconds)+1)):
+ coverage_window={
+  speaker:sum(
+   max(0.0,min(item["end"],start+window_seconds)-max(item["start"],start))
+   for item in exclusive if item["speaker"]==speaker
+  )
+  for speaker in ["A","B","C","D"]
+ }
+ key=(min(coverage_window.values()),sum(coverage_window.values()),-start)
+ if best_window is None or key>best_window[0]:
+  best_window=(key,start,coverage_window)
+if best_window is None or best_window[0][0]<4.5:
+ raise SystemExit(
+  "Could not find a 45-second synchronized window with at least 4.5 seconds "
+  "of exclusive speech from every participant."
+ )
+window_start=float(best_window[1])
+window_end=window_start+window_seconds
+window_segments=[]
+for item in exclusive:
+ left=max(item["start"],window_start)
+ right=min(item["end"],window_end)
+ if right-left>=0.08:
+  window_segments.append({
+   "start":round(left-window_start,3),
+   "end":round(right-window_start,3),
+   "speaker":item["speaker"]
+  })
+window_coverage={
+ speaker:sum(
+  item["end"]-item["start"] for item in window_segments
+  if item["speaker"]==speaker
+ )
+ for speaker in ["A","B","C","D"]
+}
+(root/"speakers-benchmark.json").write_text(
+ json.dumps({"segments":window_segments},indent=2),encoding="utf-8"
+)
+(root/"benchmark-window.srt").write_text(
+ f"1\\n{stamp(0)} --> {stamp(window_seconds)}\\n"
+ "Four participant camera association acceptance window\\n",
+ encoding="utf-8"
+)
+(root/"benchmark-window.json").write_text(
+ json.dumps({
+  "start":window_start,
+  "end":window_end,
+  "seconds":window_seconds,
+  "exclusive_speech_seconds":window_coverage,
+  "turns":len(window_segments)
+ },indent=2),encoding="utf-8"
+)
+print(
+ f"Shared four-speaker window: {window_start:.0f}-{window_end:.0f}s; "
+ + ", ".join(f"{speaker}={window_coverage[speaker]:.2f}s" for speaker in ["A","B","C","D"])
+ + f"; {len(window_segments)} exclusive turns."
+)
+
 for speaker in ["A","B","C","D"]:
  turns=[item for item in exclusive if item["speaker"]==speaker]
  (root/f"speakers-{speaker}.json").write_text(
@@ -209,28 +272,47 @@ if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
 fi
 
 : > "$LOG"
-for speaker in A B C D; do
-  echo "=== Isolated speaker-face test for AMI participant $speaker ===" | tee -a "$LOG"
-  input_json="$WORK/speakers-$speaker.json"
-  input_srt="$WORK/speech-activity-$speaker.srt"
-  speaker_output="$OUTPUT/$speaker"
-  rm -rf "$speaker_output"
+WINDOW_START="$(python3 - "$WORK/benchmark-window.json" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as source:
+ print(json.load(source)["start"])
+PY
+)"
+BENCHMARK_INPUT="$WORK/four-person-benchmark-window.mp4"
+BENCHMARK_OUTPUT="$OUTPUT/shared"
+rm -rf "$BENCHMARK_OUTPUT"
 
-  set +e
-  RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$WORK/four-person-paired.mp4" --transcript "$input_srt" --diarization "$input_json" --speaker-aware --count 2 --min-seconds 25 --max-seconds 25 --quality light --aspect-ratio 16:9 --out "$speaker_output" 2>&1 | tee -a "$LOG"
-  status=${PIPESTATUS[0]}
-  set -e
-  if [[ "$status" -ne 0 ]]; then
-    echo "RustKlap face-association run for participant $speaker failed with exit code $status"
-    exit "$status"
-  fi
-  clip_count="$(find "$speaker_output" -maxdepth 1 -type f -name 'clip_*.mp4' -size +0c | wc -l)"
-  if [[ "$clip_count" -lt 1 ]]; then
-    echo "RustKlap produced no benchmark clips for participant $speaker."
-    exit 1
-  fi
-  echo "Participant $speaker: generated $clip_count candidate clip(s)." | tee -a "$LOG"
-done
+# Trim the synchronized mosaic/audio pair to the shared multi-speaker interval.
+# All reference timestamps and the clip now share one local 0..45s clock.
+ffmpeg -hide_banner -loglevel error -y -ss "$WINDOW_START" \
+  -i "$WORK/four-person-paired.mp4" -t 45 \
+  -map 0:v:0 -map 0:a:0 -c:v libx264 -preset ultrafast -crf 28 \
+  -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$BENCHMARK_INPUT"
+streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$BENCHMARK_INPUT" | sort | tr '\\n' ' ')"
+if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
+  echo "Shared multi-person benchmark input is missing a stream: $streams"
+  exit 1
+fi
+
+echo "=== Shared four-speaker face-association test ===" | tee -a "$LOG"
+set +e
+RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$BENCHMARK_INPUT" \
+  --transcript "$WORK/benchmark-window.srt" \
+  --diarization "$WORK/speakers-benchmark.json" --speaker-aware \
+  --count 1 --min-seconds 45 --max-seconds 45 \
+  --quality light --aspect-ratio 16:9 --out "$BENCHMARK_OUTPUT" 2>&1 | tee -a "$LOG"
+status=${PIPESTATUS[0]}
+set -e
+if [[ "$status" -ne 0 ]]; then
+  echo "Shared RustKlap four-speaker face-association run failed with exit code $status"
+  exit "$status"
+fi
+clip_count="$(find "$BENCHMARK_OUTPUT" -maxdepth 1 -type f -name 'clip_*.mp4' -size +0c | wc -l)"
+if [[ "$clip_count" -lt 1 ]]; then
+  echo "RustKlap produced no shared multi-person benchmark clip."
+  exit 1
+fi
+echo "Shared four-speaker run: generated $clip_count candidate clip." | tee -a "$LOG"
 
 # Require repeated evidence for all four participants, the correct official
 # camera quadrant, and a globally one-to-one mapping.
