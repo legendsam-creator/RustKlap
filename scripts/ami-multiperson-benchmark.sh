@@ -88,7 +88,7 @@ print("Validated common overlap:",", ".join(f"{n}={d:.2f}s" for n,d in cameras),
 PY
 )"
 test -n "$COMMON_DURATION"
-echo "Using synchronized common interval: \${COMMON_DURATION}s"
+echo "Using synchronized common interval: ${COMMON_DURATION}s"
 
 # Convert AMI's manual speaker-turn annotations to the same bounded interval
 # used by the mosaic and paired headset audio.
