@@ -1506,11 +1506,22 @@ fn face_tracking_crop_expression(
     // First select the persistent face track in each camera quadrant. Short-lived
     // Haar false positives and tracks that jump between quadrants must not vote
     // for a speaker identity merely because they show a large pixel difference.
-    const MIN_PRIMARY_TRACK_OBSERVATIONS: usize = 20;
+    // Require a face track to persist for at least 5% of the sampled clip,
+    // with a floor of six observations (1.5 seconds at 4 fps) and a cap of
+    // twenty. Short single-person clips therefore remain testable, while the
+    // long multi-person benchmark retains the stricter twenty-observation gate.
+    let min_primary_track_observations = (frames.len() / 20).clamp(6, 20);
     const MIN_PRIMARY_TRACK_PURITY: f64 = 0.80;
+    eprintln!(
+        "[speaker-framing] primary-face scan frames={} tracks={} min_observations={} min_purity={:.2}",
+        frames.len(),
+        track_summaries.len(),
+        min_primary_track_observations,
+        MIN_PRIMARY_TRACK_PURITY
+    );
     let primary_face_tracks = select_primary_face_tracks(
         &track_summaries,
-        MIN_PRIMARY_TRACK_OBSERVATIONS,
+        min_primary_track_observations,
         MIN_PRIMARY_TRACK_PURITY,
     );
     for quadrant in CAMERA_QUADRANTS {
@@ -1529,7 +1540,7 @@ fn face_tracking_crop_expression(
         } else {
             eprintln!(
                 "[speaker-framing] primary-face quadrant={} track=inconclusive min_observations={} min_purity={:.2}",
-                quadrant, MIN_PRIMARY_TRACK_OBSERVATIONS, MIN_PRIMARY_TRACK_PURITY
+                quadrant, min_primary_track_observations, MIN_PRIMARY_TRACK_PURITY
             );
         }
     }
