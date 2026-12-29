@@ -2035,6 +2035,7 @@ LOCAL STUDIO:
 #[cfg(test)]
 mod caption_tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn speaker_activity_weighting_prefers_windows_with_more_annotated_speech() {
