@@ -93,13 +93,14 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           rustup default 1.100.1
 
+      - name: Resolve locked dependencies before cache restore
+        run: cargo generate-lockfile
+
       - name: Cache Linux Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: rustklap-linux-1.100.1
 
-      - name: Resolve locked dependencies
-        run: cargo generate-lockfile
 
       - name: Format and verify Rust sources
         run: |
@@ -162,6 +163,15 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Resolve locked dependencies before cache restore
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+          git config --global --unset-all url."ssh://git@github.com/".insteadOf 2>$null
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          $env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"
       - name: Cache Windows Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
