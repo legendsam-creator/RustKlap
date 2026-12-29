@@ -728,7 +728,7 @@ fn stable_speaker_face_id_in_quadrant(
         .filter(|(face_id, score, quadrant)| {
             score.is_finite()
                 && *score >= min_motion
-                && owned_quadrant.map_or(true, |owned| owned == *quadrant)
+                && owned_quadrant.is_none_or(|owned| owned == *quadrant)
                 && assignments.iter().all(|(owner, assignment)| {
                     owner == speaker
                         || (assignment.face_id != Some(*face_id)
@@ -1176,7 +1176,6 @@ fn face_tracking_crop_expression(
     struct FrameFace {
         id: u32,
         center: f64,
-        center_y: f64,
         quadrant: &'static str,
         area: f64,
         mouth_motion: f64,
@@ -1372,7 +1371,6 @@ fn face_tracking_crop_expression(
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
-                center_y: center_y.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
                 mouth_motion: if dialogue_active { motion } else { 0.0 },
