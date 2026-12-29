@@ -211,8 +211,8 @@ window_coverage={
  json.dumps({"segments":window_segments},indent=2),encoding="utf-8"
 )
 (root/"benchmark-window.srt").write_text(
- f"1\\n{stamp(0)} --> {stamp(window_seconds)}\\n"
- "Four participant camera association acceptance window\\n",
+ f"1\n{stamp(0)} --> {stamp(window_seconds)}\n"
+ "Four participant camera association acceptance window\n",
  encoding="utf-8"
 )
 (root/"benchmark-window.json").write_text(
