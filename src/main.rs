@@ -212,6 +212,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("Loaded {} diarization segments across {} speaker labels.", speaker_segments.len(), speakers);
     }
 
+    ranked = apply_speaker_activity_scores(ranked, &speaker_segments);
+    if !speaker_segments.is_empty() {
+        println!("Speaker activity weighting applied to clip-window ranking.");
+    }
     let selected = choose_non_overlapping(ranked, options.count);
     if selected.is_empty() {
         return Err("No clip candidates could be made from the transcript. Check the SRT timing and clip-length settings.".into());
@@ -363,6 +367,78 @@ fn apply_audio_activity_scores(
     }
     candidates.sort_by(|a, b| {
         b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    candidates
+}
+
+fn speaker_activity_ratio(
+    start: f64,
+    end: f64,
+    segments: &[SpeakerSegment],
+) -> f64 {
+    let duration = end - start;
+    if !duration.is_finite() || duration <= 0.0 {
+        return 0.0;
+    }
+
+    let mut by_speaker: std::collections::HashMap<&str, Vec<(f64, f64)>> =
+        std::collections::HashMap::new();
+    for segment in segments {
+        let clipped_start = segment.start.max(start);
+        let clipped_end = segment.end.min(end);
+        if clipped_end > clipped_start {
+            by_speaker
+                .entry(segment.speaker.as_str())
+                .or_default()
+                .push((clipped_start, clipped_end));
+        }
+    }
+
+    let max_covered = by_speaker
+        .values_mut()
+        .map(|intervals| {
+            intervals.sort_by(|left, right| {
+                left.0.partial_cmp(&right.0).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut covered = 0.0;
+            let mut current: Option<(f64, f64)> = None;
+            for &(left, right) in intervals.iter() {
+                match current {
+                    Some((range_start, range_end)) if left <= range_end => {
+                        current = Some((range_start, range_end.max(right)));
+                    }
+                    Some((range_start, range_end)) => {
+                        covered += range_end - range_start;
+                        current = Some((left, right));
+                    }
+                    None => current = Some((left, right)),
+                }
+            }
+            if let Some((range_start, range_end)) = current {
+                covered += range_end - range_start;
+            }
+            covered
+        })
+        .fold(0.0f64, f64::max);
+
+    (max_covered / duration).clamp(0.0, 1.0)
+}
+
+fn apply_speaker_activity_scores(
+    mut candidates: Vec<Candidate>,
+    segments: &[SpeakerSegment],
+) -> Vec<Candidate> {
+    if segments.is_empty() {
+        return candidates;
+    }
+    for candidate in &mut candidates {
+        let activity = speaker_activity_ratio(candidate.start, candidate.end, segments);
+        // In speaker-aware mode, prefer windows with real annotated turns for
+        // at least one speaker instead of ranking solely by transcript text.
+        candidate.score += ((activity - 0.25) * 8.0).clamp(-2.0, 4.0);
+    }
+    candidates.sort_by(|left, right| {
+        right.score.partial_cmp(&left.score).unwrap_or(std::cmp::Ordering::Equal)
     });
     candidates
 }
@@ -920,13 +996,26 @@ fn crop_x_for_center(normalized_center: f64) -> String {
 }
 
 fn build_crop_x_expression(samples: &[(f64, f64)]) -> String {
-    let Some((_, last_center)) = samples.last() else {
+    // FFmpeg parses crop coordinates as a nested expression. Sampling the
+    // mouth at 4 fps improves speaker evidence, but every sample must not be
+    // emitted as a nested condition because that can exceed parser limits.
+    const MAX_CROP_EXPRESSION_POINTS: usize = 48;
+    let reduced = if samples.len() > MAX_CROP_EXPRESSION_POINTS {
+        let last = samples.len() - 1;
+        (0..MAX_CROP_EXPRESSION_POINTS)
+            .map(|index| samples[index * last / (MAX_CROP_EXPRESSION_POINTS - 1)])
+            .collect::<Vec<_>>()
+    } else {
+        samples.to_vec()
+    };
+
+    let Some((_, last_center)) = reduced.last() else {
         return "(iw-ow)/2".to_string();
     };
     let mut expression = crop_x_for_center(*last_center);
-    for index in (0..samples.len().saturating_sub(1)).rev() {
-        let (start_time, start_center) = samples[index];
-        let (end_time, end_center) = samples[index + 1];
+    for index in (0..reduced.len().saturating_sub(1)).rev() {
+        let (start_time, start_center) = reduced[index];
+        let (end_time, end_center) = reduced[index + 1];
         let duration = end_time - start_time;
         if !duration.is_finite() || duration <= 0.0 {
             continue;
@@ -1809,6 +1898,31 @@ LOCAL STUDIO:
 #[cfg(test)]
 mod caption_tests {
     use super::*;
+
+    #[test]
+    fn speaker_activity_weighting_prefers_windows_with_more_annotated_speech() {
+        let candidates = vec![
+            Candidate { start: 0.0, end: 10.0, score: 20.0, excerpt: "short speaker turn".into() },
+            Candidate { start: 10.0, end: 20.0, score: 20.0, excerpt: "dense speaker turns".into() },
+        ];
+        let segments = vec![
+            SpeakerSegment { start: 10.0, end: 18.0, speaker: "speaker_1".into() },
+            SpeakerSegment { start: 15.0, end: 19.0, speaker: "speaker_1".into() },
+        ];
+        let ranked = apply_speaker_activity_scores(candidates, &segments);
+        assert_eq!(ranked[0].excerpt, "dense speaker turns");
+        assert!(speaker_activity_ratio(10.0, 20.0, &segments) > 0.8);
+        assert_eq!(speaker_activity_ratio(0.0, 10.0, &segments), 0.0);
+    }
+
+    #[test]
+    fn crop_expression_caps_nested_points() {
+        let samples = (0..100)
+            .map(|index| (index as f64 * 0.25, (index as f64 / 100.0).clamp(0.0, 1.0)))
+            .collect::<Vec<_>>();
+        let expression = build_crop_x_expression(&samples);
+        assert_eq!(expression.matches("if(lt(t,").count(), 47);
+    }
 
     #[test]
     fn output_dimensions_cover_supported_aspect_ratios() {
