@@ -19,10 +19,14 @@ command -v ffmpeg >/dev/null
 command -v ffprobe >/dev/null
 
 download() {
-  local url="$1" path="$2"
+  local url="$1" path="$2" tmp="2.part"
   if [[ ! -s "$path" ]]; then
+    rm -f "$tmp"
     echo "Downloading $(basename "$path") from the official AMI mirror..."
-    curl -fL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 30 "$url" -o "$path"
+    curl -fL --silent --show-error --retry 10 --retry-all-errors \
+      --retry-delay 15 --retry-max-time 900 --connect-timeout 30 \
+      --max-time 1200 --limit-rate 2M "$url" -o "$tmp"
+    mv "$tmp" "$path"
   fi
   test -s "$path"
 }
