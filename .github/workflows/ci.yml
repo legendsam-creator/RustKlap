@@ -231,10 +231,15 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  ami-release-gate:
+    name: AMI audiovisual release gate
+    uses: ./.github/workflows/ami-av-benchmark.yml
+    permissions:
+      contents: read
   publish-verified-release:
     name: Publish release after Linux and Windows validation
     runs-on: ubuntu-24.04
-    needs: [linux-validation, windows-native-diarization]
+    needs: [linux-validation, windows-native-diarization, ami-release-gate]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Download verified native Windows release
