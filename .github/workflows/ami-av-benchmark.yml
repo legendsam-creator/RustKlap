@@ -142,6 +142,9 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
 
+      - name: Resolve locked dependency graph before caching
+        run: cargo generate-lockfile
+
       - name: Download verified AMI model artifact
         uses: actions/download-artifact@v4
         with:
@@ -154,9 +157,7 @@ jobs:
           shared-key: rustklap-ami-ami-multi-person
 
       - name: Build RustKlap with native diarization and face tracking
-        run: |
-          cargo generate-lockfile
-          cargo build --release --features native-diarization
+        run: cargo build --release --locked --features native-diarization
 
       - name: Run four-participant AMI speaker-face benchmark
         run: bash scripts/ami-multiperson-benchmark.sh
