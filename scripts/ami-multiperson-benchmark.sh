@@ -170,7 +170,7 @@ def stamp(t):
 # Select one shared interval containing sufficient exclusive speech from all
 # four participants. RustKlap must see every label in the same render so the
 # cross-speaker face/camera ownership state is exercised rather than reset.
-window_seconds=45.0
+window_seconds=180.0
 best_window=None
 for start in range(0, max(1, int(media_duration-window_seconds)+1)):
  coverage_window={
@@ -183,9 +183,9 @@ for start in range(0, max(1, int(media_duration-window_seconds)+1)):
  key=(min(coverage_window.values()),sum(coverage_window.values()),-start)
  if best_window is None or key>best_window[0]:
   best_window=(key,start,coverage_window)
-if best_window is None or best_window[0][0]<4.5:
+if best_window is None or best_window[0][0]<10.0:
  raise SystemExit(
-  "Could not find a 45-second synchronized window with at least 4.5 seconds "
+  "Could not find a 180-second synchronized window with at least 10.0 seconds "
   "of exclusive speech from every participant."
  )
 window_start=float(best_window[1])
@@ -285,7 +285,7 @@ rm -rf "$BENCHMARK_OUTPUT"
 # Trim the synchronized mosaic/audio pair to the shared multi-speaker interval.
 # All reference timestamps and the clip now share one local 0..45s clock.
 ffmpeg -hide_banner -loglevel error -y -ss "$WINDOW_START" \
-  -i "$WORK/four-person-paired.mp4" -t 45 \
+  -i "$WORK/four-person-paired.mp4" -t 180 \
   -map 0:v:0 -map 0:a:0 -c:v libx264 -preset ultrafast -crf 28 \
   -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$BENCHMARK_INPUT"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$BENCHMARK_INPUT" | sort | tr '\\n' ' ')"
@@ -299,7 +299,7 @@ set +e
 RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$BENCHMARK_INPUT" \
   --transcript "$WORK/benchmark-window.srt" \
   --diarization "$WORK/speakers-benchmark.json" --speaker-aware \
-  --count 1 --min-seconds 45 --max-seconds 45 \
+  --count 1 --min-seconds 180 --max-seconds 180 \
   --quality light --aspect-ratio 16:9 --out "$BENCHMARK_OUTPUT" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e
