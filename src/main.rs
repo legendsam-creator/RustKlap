@@ -1160,6 +1160,72 @@ fn lip_motion_score(
 }
 
 #[cfg(feature = "face-tracking")]
+#[derive(Default)]
+struct FaceTrackSummary {
+    total_area: f64,
+    observations: Vec<(f64, f64)>,
+    quadrant_observations: std::collections::HashMap<&'static str, usize>,
+    quadrant_area: std::collections::HashMap<&'static str, f64>,
+}
+
+#[cfg(feature = "face-tracking")]
+fn select_primary_face_tracks(
+    tracks: &std::collections::HashMap<u32, FaceTrackSummary>,
+    min_observations: usize,
+    min_quadrant_purity: f64,
+) -> std::collections::HashMap<&'static str, u32> {
+    let mut best_by_quadrant: std::collections::HashMap<
+        &'static str,
+        (u32, usize, f64),
+    > = std::collections::HashMap::new();
+
+    for (&track_id, summary) in tracks {
+        let total_observations = summary.observations.len();
+        if total_observations < min_observations {
+            continue;
+        }
+
+        for (&quadrant, &count) in &summary.quadrant_observations {
+            if count < min_observations {
+                continue;
+            }
+            let purity = count as f64 / total_observations as f64;
+            if !purity.is_finite() || purity < min_quadrant_purity {
+                continue;
+            }
+            let mean_area = summary
+                .quadrant_area
+                .get(quadrant)
+                .copied()
+                .unwrap_or(0.0)
+                / count as f64;
+            if !mean_area.is_finite() || mean_area <= 0.0 {
+                continue;
+            }
+
+            let replace = best_by_quadrant
+                .get(quadrant)
+                .map(|(best_id, best_count, best_mean_area)| {
+                    count > *best_count
+                        || (count == *best_count && mean_area > *best_mean_area)
+                        || (count == *best_count
+                            && (mean_area - *best_mean_area).abs() <= f64::EPSILON
+                            && track_id < *best_id)
+                })
+                .unwrap_or(true);
+            if replace {
+                best_by_quadrant.insert(quadrant, (track_id, count, mean_area));
+            }
+        }
+    }
+
+    best_by_quadrant
+        .into_iter()
+        .map(|(quadrant, (track_id, _, _))| (quadrant, track_id))
+        .collect()
+}
+
+#[cfg(feature = "face-tracking")]
 fn face_tracking_crop_expression(
     input: &Path,
     candidate: &Candidate,
@@ -1174,12 +1240,6 @@ fn face_tracking_crop_expression(
     use rsface::tracker::{FaceTracker, TrackerConfig};
     use std::collections::HashMap;
 
-    #[derive(Default)]
-    struct TrackSummary {
-        total_area: f64,
-        observations: Vec<(f64, f64)>,
-    }
-
     #[derive(Clone)]
     struct TimedFaceRegions {
         timestamp: f64,
@@ -1189,6 +1249,7 @@ fn face_tracking_crop_expression(
 
     #[derive(Clone, Copy)]
     struct FrameFace {
+        id: u32,
         center: f64,
         quadrant: &'static str,
         area: f64,
@@ -1274,7 +1335,7 @@ fn face_tracking_crop_expression(
         max_age: 6,
         ..TrackerConfig::default()
     });
-    let mut track_summaries: HashMap<u32, TrackSummary> = HashMap::new();
+    let mut track_summaries: HashMap<u32, FaceTrackSummary> = HashMap::new();
     let mut previous_regions: HashMap<u32, std::collections::VecDeque<TimedFaceRegions>> =
         HashMap::new();
     let mut crop_path: Vec<(f64, f64)> = Vec::new();
@@ -1301,17 +1362,6 @@ fn face_tracking_crop_expression(
         .collect::<Vec<_>>();
     speaker_labels.sort();
     speaker_labels.dedup();
-    let mut speaker_quadrant_evidence: HashMap<
-        String,
-        HashMap<&'static str, SpeakerQuadrantEvidence>,
-    > = HashMap::new();
-    for speaker in &speaker_labels {
-        let per_quadrant = speaker_quadrant_evidence.entry(speaker.clone()).or_default();
-        for quadrant in CAMERA_QUADRANTS {
-            per_quadrant.entry(quadrant).or_default();
-        }
-    }
-
     for (frame_index, frame_path) in frames.iter().enumerate() {
         let mut frame_file = File::open(frame_path)?;
         let frame = read_pgm(&mut frame_file)?;
@@ -1400,30 +1450,16 @@ fn face_tracking_crop_expression(
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
+            *summary.quadrant_observations.entry(quadrant).or_default() += 1;
+            *summary.quadrant_area.entry(quadrant).or_default() += area as f64;
             frame_faces.push(FrameFace {
+                id: face.id,
                 center: center.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
                 mouth_motion: if dialogue_active { motion } else { 0.0 },
             });
         }
-
-        let mut quadrant_motion = [0.0_f64; 4];
-        for face in &frame_faces {
-            if let Some(quadrant_index) = CAMERA_QUADRANTS
-                .iter()
-                .position(|quadrant| *quadrant == face.quadrant)
-            {
-                quadrant_motion[quadrant_index] =
-                    quadrant_motion[quadrant_index].max(face.mouth_motion);
-            }
-        }
-        accumulate_speaker_quadrant_evidence(
-            &mut speaker_quadrant_evidence,
-            &speaker_labels,
-            diarized_speaker,
-            quadrant_motion,
-        );
 
         if frame_faces.is_empty() {
             frames_without_faces += 1;
@@ -1460,6 +1496,70 @@ fn face_tracking_crop_expression(
             fallback_center: largest_face.center,
         });
     }
+    // First select the persistent face track in each camera quadrant. Short-lived
+    // Haar false positives and tracks that jump between quadrants must not vote
+    // for a speaker identity merely because they show a large pixel difference.
+    const MIN_PRIMARY_TRACK_OBSERVATIONS: usize = 20;
+    const MIN_PRIMARY_TRACK_PURITY: f64 = 0.80;
+    let primary_face_tracks = select_primary_face_tracks(
+        &track_summaries,
+        MIN_PRIMARY_TRACK_OBSERVATIONS,
+        MIN_PRIMARY_TRACK_PURITY,
+    );
+    for quadrant in CAMERA_QUADRANTS {
+        if let Some(track_id) = primary_face_tracks.get(quadrant) {
+            let summary = track_summaries
+                .get(track_id)
+                .expect("selected face track must have a summary");
+            let count = summary.quadrant_observations.get(quadrant).copied().unwrap_or(0);
+            let purity = count as f64 / summary.observations.len().max(1) as f64;
+            let mean_area = summary.quadrant_area.get(quadrant).copied().unwrap_or(0.0)
+                / count.max(1) as f64;
+            eprintln!(
+                "[speaker-framing] primary-face quadrant={} track_id={} observations={} purity={:.3} mean_area={:.1}",
+                quadrant, track_id, count, purity, mean_area
+            );
+        } else {
+            eprintln!(
+                "[speaker-framing] primary-face quadrant={} track=inconclusive min_observations={} min_purity={:.2}",
+                quadrant, MIN_PRIMARY_TRACK_OBSERVATIONS, MIN_PRIMARY_TRACK_PURITY
+            );
+        }
+    }
+
+    let mut speaker_quadrant_evidence: HashMap<
+        String,
+        HashMap<&'static str, SpeakerQuadrantEvidence>,
+    > = HashMap::new();
+    for speaker in &speaker_labels {
+        let per_quadrant = speaker_quadrant_evidence.entry(speaker.clone()).or_default();
+        for quadrant in CAMERA_QUADRANTS {
+            per_quadrant.entry(quadrant).or_default();
+        }
+    }
+
+    // Revisit the sampled frames, but only use each quadrant's persistent
+    // primary face track. The same filtered observations drive both identity
+    // assignment and crop selection so a transient false box cannot win one
+    // stage and then be treated as a different face in the next stage.
+    for observation in &frame_observations {
+        let mut quadrant_motion = [0.0_f64; 4];
+        for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+            let Some(track_id) = primary_face_tracks.get(quadrant) else {
+                continue;
+            };
+            if let Some(face) = observation.faces.iter().find(|face| face.id == *track_id) {
+                quadrant_motion[quadrant_index] = face.mouth_motion;
+            }
+        }
+        accumulate_speaker_quadrant_evidence(
+            &mut speaker_quadrant_evidence,
+            &speaker_labels,
+            observation.diarized_speaker.as_deref(),
+            quadrant_motion,
+        );
+    }
+
     let speaker_quadrants = assign_speaker_camera_quadrants(&speaker_quadrant_evidence);
     for speaker in &speaker_labels {
         let per_quadrant = speaker_quadrant_evidence.get(speaker);
@@ -1502,21 +1602,15 @@ fn face_tracking_crop_expression(
             }
             previous_label = Some(label.to_string());
             if let Some(quadrant) = speaker_quadrants.get(label) {
-                let selected_face = observation
-                    .faces
-                    .iter()
-                    .filter(|face| face.quadrant == *quadrant)
-                    .max_by(|left, right| {
-                        left.mouth_motion
-                            .partial_cmp(&right.mouth_motion)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| {
-                                left.area
-                                    .partial_cmp(&right.area)
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
-                    })
-                    .copied();
+                let selected_face = primary_face_tracks
+                    .get(quadrant)
+                    .and_then(|track_id| {
+                        observation
+                            .faces
+                            .iter()
+                            .find(|face| face.id == *track_id && face.quadrant == *quadrant)
+                            .copied()
+                    });
                 if let Some(face) = selected_face {
                     if face.mouth_motion >= MIN_MOUTH_MOTION {
                         *identity_votes
