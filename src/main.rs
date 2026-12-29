@@ -621,8 +621,18 @@ fn speaker_at_time(segments: &[SpeakerSegment], timestamp: f64) -> Option<&str> 
 #[derive(Default)]
 struct SpeakerFaceAssignment {
     face_id: Option<u32>,
+    quadrant: Option<&'static str>,
     pending_face_id: Option<u32>,
     pending_votes: usize,
+}
+
+fn camera_quadrant(center_x: f64, center_y: f64) -> &'static str {
+    match (center_x < 0.5, center_y < 0.5) {
+        (true, true) => "top-left",
+        (false, true) => "top-right",
+        (true, false) => "bottom-left",
+        (false, false) => "bottom-right",
+    }
 }
 
 // A speaker label is associated with a visual track only after repeated,
@@ -699,6 +709,51 @@ fn stable_speaker_face_id(
     assignment.face_id.filter(|current| {
         ranked.iter().any(|(id, score)| *id == *current && *score >= min_motion * 0.7)
     })
+}
+
+// Lock each diarized label to one camera region after repeated visual evidence.
+// Face-track IDs can change when a detector briefly loses a face; the camera
+// quadrant remains stable for the seated participant and is the stronger
+// one-to-one identity constraint for a fixed multi-camera layout.
+fn stable_speaker_face_id_in_quadrant(
+    assignments: &mut std::collections::HashMap<String, SpeakerFaceAssignment>,
+    speaker: &str,
+    candidates: &[(u32, f64, &'static str)],
+    min_motion: f64,
+) -> Option<(u32, &'static str)> {
+    let owned_quadrant = assignments.get(speaker).and_then(|assignment| assignment.quadrant);
+    let eligible = candidates
+        .iter()
+        .copied()
+        .filter(|(face_id, score, quadrant)| {
+            score.is_finite()
+                && *score >= min_motion
+                && owned_quadrant.map_or(true, |owned| owned == *quadrant)
+                && assignments.iter().all(|(owner, assignment)| {
+                    owner == speaker
+                        || (assignment.face_id != Some(*face_id)
+                            && assignment.quadrant != Some(*quadrant))
+                })
+        })
+        .collect::<Vec<_>>();
+    let face_candidates = eligible
+        .iter()
+        .map(|(face_id, score, _)| (*face_id, *score))
+        .collect::<Vec<_>>();
+    let selected_id = stable_speaker_face_id(assignments, speaker, &face_candidates, min_motion)?;
+    let quadrant = eligible
+        .iter()
+        .find(|(face_id, _, _)| *face_id == selected_id)
+        .map(|(_, _, quadrant)| *quadrant)?;
+    let assignment = assignments.entry(speaker.to_string()).or_default();
+    match assignment.quadrant {
+        Some(owned) if owned != quadrant => None,
+        Some(_) => Some((selected_id, quadrant)),
+        None => {
+            assignment.quadrant = Some(quadrant);
+            Some((selected_id, quadrant))
+        }
+    }
 }
 
 fn parse_args(args: &[String]) -> Result<Options, Box<dyn Error>> {
@@ -1122,6 +1177,7 @@ fn face_tracking_crop_expression(
         id: u32,
         center: f64,
         center_y: f64,
+        quadrant: &'static str,
         area: f64,
         mouth_motion: f64,
     }
@@ -1222,6 +1278,7 @@ fn face_tracking_crop_expression(
     let mut eligible_motion_samples = 0usize;
     let mut max_mouth_motion = 0.0f64;
     let mut identity_votes: HashMap<String, HashMap<&'static str, usize>> = HashMap::new();
+    let mut quadrant_face_observations: HashMap<&'static str, usize> = HashMap::new();
     let mut speaker_face_assignments: HashMap<String, SpeakerFaceAssignment> = HashMap::new();
 
     for (frame_index, frame_path) in frames.iter().enumerate() {
@@ -1274,6 +1331,9 @@ fn face_tracking_crop_expression(
             }
             usable_face_observations += 1;
             let center = face.rect.center().0 as f64 / frame.width() as f64;
+            let center_y = face.rect.center().1 as f64 / frame.height() as f64;
+            let quadrant = camera_quadrant(center, center_y);
+            *quadrant_face_observations.entry(quadrant).or_default() += 1;
             // The central lower-face patch concentrates samples around the
             // lips. The upper-face patch remains a control for head/camera motion.
             let mouth = face_region_signature(&frame, &face.rect, (0.30, 0.70), (0.56, 0.88), (10, 6));
@@ -1312,8 +1372,8 @@ fn face_tracking_crop_expression(
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
-                center_y: (face.rect.center().1 as f64 / frame.height() as f64)
-                    .clamp(0.0, 1.0),
+                center_y: center_y.clamp(0.0, 1.0),
+                quadrant,
                 area: area as f64,
                 mouth_motion: if dialogue_active { motion } else { 0.0 },
             });
@@ -1360,12 +1420,12 @@ fn face_tracking_crop_expression(
                 let speaker = if let Some(label) = diarized_speaker {
                     let motion_scores = by_motion
                         .iter()
-                        .map(|face| (face.id, face.mouth_motion))
+                        .map(|face| (face.id, face.mouth_motion, face.quadrant))
                         .collect::<Vec<_>>();
                     let previous_face_id = speaker_face_assignments
                         .get(label)
                         .and_then(|assignment| assignment.face_id);
-                    let selected_id = stable_speaker_face_id(
+                    let selected_id = stable_speaker_face_id_in_quadrant(
                         &mut speaker_face_assignments,
                         label,
                         &motion_scores,
@@ -1377,7 +1437,7 @@ fn face_tracking_crop_expression(
                         None if !clearly_dominant => ambiguous_motion_frames += 1,
                         None => assignment_pending_frames += 1,
                     }
-                    selected_id.and_then(|id| by_motion.iter().find(|face| face.id == id).copied())
+                    selected_id.and_then(|(id, _)| by_motion.iter().find(|face| face.id == id).copied())
                 } else {
                     let previous_face = previous_speaker
                         .and_then(|id| by_motion.iter().find(|face| face.id == id).copied());
@@ -1393,14 +1453,8 @@ fn face_tracking_crop_expression(
                     previous_speaker = Some(speaker.id);
                     chosen = speaker;
                     if let Some(label) = diarized_speaker {
-                        let quadrant = match (speaker.center < 0.5, speaker.center_y < 0.5) {
-                            (true, true) => "top-left",
-                            (false, true) => "top-right",
-                            (true, false) => "bottom-left",
-                            (false, false) => "bottom-right",
-                        };
                         let votes = identity_votes.entry(label.to_string()).or_default();
-                        *votes.entry(quadrant).or_default() += 1;
+                        *votes.entry(speaker.quadrant).or_default() += 1;
                     }
                     confident_speaker_samples += 1;
                 } else {
@@ -1420,6 +1474,13 @@ fn face_tracking_crop_expression(
             eprintln!("[speaker-framing] identity-vote speaker={} quadrant={} votes={}", speaker, quadrant, count);
         }
     }
+    eprintln!(
+        "[speaker-framing] camera-position observations clip {index:02}: top-left={}, top-right={}, bottom-left={}, bottom-right={}.",
+        quadrant_face_observations.get("top-left").copied().unwrap_or(0),
+        quadrant_face_observations.get("top-right").copied().unwrap_or(0),
+        quadrant_face_observations.get("bottom-left").copied().unwrap_or(0),
+        quadrant_face_observations.get("bottom-right").copied().unwrap_or(0)
+    );
     let _ = fs::remove_dir_all(&frame_dir);
 
     // Reject short-lived detections. They are not reliable framing targets.
@@ -1970,6 +2031,52 @@ mod caption_tests {
         ]).unwrap();
         assert!(current.face_tracking);
         assert!(legacy.face_tracking);
+    }
+
+    #[test]
+    fn camera_quadrants_match_the_two_by_two_mosaic_layout() {
+        assert_eq!(camera_quadrant(0.25, 0.25), "top-left");
+        assert_eq!(camera_quadrant(0.75, 0.25), "top-right");
+        assert_eq!(camera_quadrant(0.25, 0.75), "bottom-left");
+        assert_eq!(camera_quadrant(0.75, 0.75), "bottom-right");
+    }
+
+    #[test]
+    fn speaker_camera_regions_are_unique_and_stable_across_track_changes() {
+        let mut assignments = std::collections::HashMap::new();
+        let speaker_a = [(11, 12.0, "bottom-right"), (22, 3.0, "bottom-left")];
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "A", &speaker_a, 2.8),
+            None
+        );
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "A", &speaker_a, 2.8),
+            None
+        );
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "A", &speaker_a, 2.8),
+            Some((11, "bottom-right"))
+        );
+
+        let speaker_b = [(11, 18.0, "bottom-right"), (33, 13.0, "top-right")];
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "B", &speaker_b, 2.8),
+            None
+        );
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "B", &speaker_b, 2.8),
+            None
+        );
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "B", &speaker_b, 2.8),
+            Some((33, "top-right"))
+        );
+
+        let switched_camera = [(44, 20.0, "top-left")];
+        assert_eq!(
+            stable_speaker_face_id_in_quadrant(&mut assignments, "A", &switched_camera, 2.8),
+            None
+        );
     }
 
     #[test]
