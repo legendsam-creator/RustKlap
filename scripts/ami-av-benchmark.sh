@@ -60,6 +60,8 @@ import sys
 v, a = map(float, sys.argv[1:])
 if not (v > 60 and a > 60):
     raise SystemExit(f"AMI streams unexpectedly short: video={v:.3f}s audio={a:.3f}s")
+if abs(v - a) > 2.0:
+    raise SystemExit(f"AMI camera/headset duration mismatch exceeds 2 seconds: video={v:.3f}s audio={a:.3f}s")
 common = min(v, a)
 print(f"{common:.3f}")
 print(f"AMI synchronized overlap verified: video={v:.3f}s audio={a:.3f}s common={common:.3f}s", file=sys.stderr)
