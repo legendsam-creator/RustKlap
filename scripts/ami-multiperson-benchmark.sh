@@ -160,7 +160,7 @@ fi
 set +e
 RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$WORK/four-person-paired.mp4" \
   --transcript "$WORK/speech-activity.srt" --diarization "$WORK/speakers.json" \
-  --speaker-aware --count 1 --min-seconds 25 --max-seconds 25 \
+  --speaker-aware --count 8 --min-seconds 25 --max-seconds 25 \
   --quality light --aspect-ratio 16:9 --out "$OUTPUT" 2>&1 | tee "$LOG"
 status=${PIPESTATUS[0]}
 set -e
@@ -195,5 +195,7 @@ else:
  result="result=multi-person-no-confident-face-associations"
 Path(sys.argv[2]).write_text(f"{result}\nparticipants_with_votes={covered}/4\ncorrect_quadrant_votes={correct}\ntotal_quadrant_votes={total}\nquadrant_vote_accuracy={accuracy:.4f}\n",encoding="utf-8")
 print(Path(sys.argv[2]).read_text())
+if result != "result=multi-person-quadrant-match-pass":
+ raise SystemExit("Four-participant face-association benchmark did not meet its release gate (at least 3 participants represented and >=70% correct quadrant votes).")
 PY
 echo "Reference labels are manually transcribed AMI speaker turns plus the official session-specific camera/participant map. This is not a human frame-by-frame face annotation study."
