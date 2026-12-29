@@ -1180,7 +1180,6 @@ fn face_tracking_crop_expression(
 
     #[derive(Clone, Copy)]
     struct FrameFace {
-        id: u32,
         center: f64,
         quadrant: &'static str,
         area: f64,
@@ -1393,7 +1392,6 @@ fn face_tracking_crop_expression(
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
             frame_faces.push(FrameFace {
-                id: face.id,
                 center: center.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
