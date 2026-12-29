@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${ROOT}/dist/ami-multiperson-benchmark"
 BIN="${ROOT}/target/release/rustklap"
 BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
+CORPUS_DIR="${AMI_CORPUS_DIR:-}"
 ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/segments"
 MODEL_DIR="${ROOT}/dist/native-models/models/diarization"
 OUTPUT="${WORK}/rustklap-output"
@@ -47,10 +48,19 @@ download() {
 
 for speaker in A B C D; do
   camera="${CAMERA[$speaker]}"
-  download "$BASE/video/ES2010a.${camera}.avi" "$WORK/ES2010a.${camera}.avi"
-  download "$ANNOTATIONS/ES2010a.${speaker}.segments.xml" "$WORK/ES2010a.${speaker}.segments.xml"
+  if [[ -n "$CORPUS_DIR" ]]; then
+    cp "$CORPUS_DIR/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
+    cp "$CORPUS_DIR/segments/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
+  else
+    download "$BASE/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
+    download "$ANNOTATIONS/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
+  fi
 done
-download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+if [[ -n "$CORPUS_DIR" ]]; then
+  cp "$CORPUS_DIR/audio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+else
+  download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+fi
 
 # AMI camera recordings can end at slightly different points. Validate the
 # shared timeline interval, then constrain reference turns to that interval.
