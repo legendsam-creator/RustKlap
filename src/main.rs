@@ -422,17 +422,22 @@ fn parse_diarization_json(input: &str, media_duration: f64) -> Result<Vec<Speake
     if !media_duration.is_finite() || media_duration <= 0.0 {
         return Err("Diarization validation requires a valid media duration.".into());
     }
-    let mut document: DiarizationDocument = serde_json::from_str(input)
+    let document: DiarizationDocument = serde_json::from_str(input)
         .map_err(|error| format!("Invalid diarization JSON: {error}"))?;
     if document.segments.is_empty() {
         return Err("Diarization JSON must contain at least one speaker segment.".into());
     }
-    for (index, segment) in document.segments.iter().enumerate() {
+
+    // External diarizers and corpus annotations can include turns that end
+    // beyond the available video interval. Preserve the overlapping portion
+    // and discard turns that begin after the video ends. Malformed intervals
+    // and labels remain hard errors.
+    let mut normalized = Vec::with_capacity(document.segments.len());
+    for (index, mut segment) in document.segments.into_iter().enumerate() {
         if !segment.start.is_finite()
             || !segment.end.is_finite()
             || segment.start < 0.0
             || segment.end <= segment.start
-            || segment.end > media_duration + 0.05
         {
             return Err(format!("Diarization segment {} has invalid timestamps.", index + 1).into());
         }
@@ -440,13 +445,26 @@ fn parse_diarization_json(input: &str, media_duration: f64) -> Result<Vec<Speake
         if label.is_empty() || label.len() > 64 || label.chars().any(char::is_control) {
             return Err(format!("Diarization segment {} has an invalid speaker label.", index + 1).into());
         }
+
+        if segment.start >= media_duration {
+            continue;
+        }
+        if segment.end > media_duration {
+            segment.end = media_duration;
+        }
+        if segment.end > segment.start {
+            normalized.push(segment);
+        }
     }
-    document.segments.sort_by(|left, right| {
+
+    if normalized.is_empty() {
+        return Err("Diarization JSON contains no speaker segments overlapping the media duration.".into());
+    }
+    normalized.sort_by(|left, right| {
         left.start.partial_cmp(&right.start).unwrap_or(std::cmp::Ordering::Equal)
     });
-    Ok(document.segments)
+    Ok(normalized)
 }
-
 fn load_diarization(path: &Path, media_duration: f64) -> Result<Vec<SpeakerSegment>, Box<dyn Error>> {
     let input = fs::read_to_string(path)?;
     parse_diarization_json(&input, media_duration)
@@ -1833,15 +1851,37 @@ mod caption_tests {
     }
 
     #[test]
-    fn diarization_parser_rejects_invalid_timestamps_and_labels() {
-        let invalid_time = r#"{"segments":[{"start":2.0,"end":1.0,"speaker":"speaker_0"}]}"#;
-        let empty_label = r#"{"segments":[{"start":0.0,"end":1.0,"speaker":" "}]}"#;
-        let out_of_range = r#"{"segments":[{"start":0.0,"end":8.0,"speaker":"speaker_0"}]}"#;
+    fn diarization_parser_rejects_malformed_timestamps_and_labels() {
+        let invalid_time = r#"{\"segments\":[{\"start\":2.0,\"end\":1.0,\"speaker\":\"speaker_0\"}]}"#;
+        let empty_label = r#"{\"segments\":[{\"start\":0.0,\"end\":1.0,\"speaker\":\" \"}]}"#;
         assert!(parse_diarization_json(invalid_time, 5.0).is_err());
         assert!(parse_diarization_json(empty_label, 5.0).is_err());
-        assert!(parse_diarization_json(out_of_range, 5.0).is_err());
     }
 
+    #[test]
+    fn diarization_parser_clips_partial_segments_and_discards_segments_after_video_end() {
+        let json = r#"{\"segments\":[
+            {\"start\":6.1,\"end\":7.2,\"speaker\":\"speaker_after\"},
+            {\"start\":4.5,\"end\":6.0,\"speaker\":\"speaker_partial\"},
+            {\"start\":1.0,\"end\":2.0,\"speaker\":\"speaker_inside\"}
+        ]}"#;
+        let parsed = parse_diarization_json(json, 5.0).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].speaker, "speaker_inside");
+        assert_eq!(parsed[1].speaker, "speaker_partial");
+        assert_eq!(parsed[1].start, 4.5);
+        assert_eq!(parsed[1].end, 5.0);
+        assert_eq!(speaker_at_time(&parsed, 4.9), Some("speaker_partial"));
+        assert_eq!(speaker_at_time(&parsed, 5.0), None);
+    }
+
+    #[test]
+    fn diarization_parser_rejects_when_all_segments_are_after_video_end() {
+        let json = r#"{\"segments\":[
+            {\"start\":5.1,\"end\":6.0,\"speaker\":\"speaker_0\"}
+        ]}"#;
+        assert!(parse_diarization_json(json, 5.0).is_err());
+    }
     #[test]
     fn overlapping_different_speaker_segments_are_ambiguous_for_single_face_crop() {
         let json = r#"{"segments":[
