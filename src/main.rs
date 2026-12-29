@@ -945,13 +945,13 @@ fn build_crop_x_expression(samples: &[(f64, f64)]) -> String {
 fn face_region_signature(
     frame: &rsface::image::GrayImage,
     face: &rsface::face::Detection,
-    x_start: f64,
-    x_end: f64,
-    y_start: f64,
-    y_end: f64,
-    columns: usize,
-    rows: usize,
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+    grid: (usize, usize),
 ) -> Vec<u8> {
+    let (x_start, x_end) = x_range;
+    let (y_start, y_end) = y_range;
+    let (columns, rows) = grid;
     let x_left = face.x as f64 + face.w as f64 * x_start;
     let x_right = face.x as f64 + face.w as f64 * x_end;
     let y_top = face.y as f64 + face.h as f64 * y_start;
@@ -1187,8 +1187,8 @@ fn face_tracking_crop_expression(
             let center = face.rect.center().0 as f64 / frame.width() as f64;
             // The central lower-face patch concentrates samples around the
             // lips. The upper-face patch remains a control for head/camera motion.
-            let mouth = face_region_signature(&frame, &face.rect, 0.30, 0.70, 0.56, 0.88, 10, 6);
-            let control = face_region_signature(&frame, &face.rect, 0.20, 0.80, 0.22, 0.48, 8, 3);
+            let mouth = face_region_signature(&frame, &face.rect, (0.30, 0.70), (0.56, 0.88), (10, 6));
+            let control = face_region_signature(&frame, &face.rect, (0.20, 0.80), (0.22, 0.48), (8, 3));
             let history = previous_regions.entry(face.id).or_default();
             let motion = history
                 .iter()
