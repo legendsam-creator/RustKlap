@@ -35,6 +35,9 @@ The run is separate from the English/Kiswahili audio-only smoke tests and does n
 
 ## Multi-person fixture
 
+The single-person and multi-person fixtures now both pair media only over the common video/audio interval. The multi-person reference generator clips partially overlapping manual turns to that interval and omits turns that start at or beyond its end before writing both the JSON diarization file and SRT cues. The application applies the same defensive normalization when reading any user-supplied diarization JSON: partially overlapping turns are clipped, fully out-of-range turns are discarded, and malformed timestamps/labels still fail validation.
+
+
 The same workflow also runs `scripts/ami-multiperson-benchmark.sh`. It uses the four ES2010a close-up cameras in a 2×2 mosaic, the synchronized headset mix, and AMI's manually transcribed NXT segment annotations. It does **not** use RustKlap's own diarizer to create its reference labels. It parses the manually transcribed per-speaker segment XML and uses the session-specific camera/participant map as independent identity ground truth.
 
 For ES2010a the published mapping is A=PM=Closeup4, B=ID=Closeup2, C=UI=Closeup3, and D=ME=Closeup1. In the mosaic, Closeup1/2 are top-left/top-right and Closeup3/4 are bottom-left/bottom-right. The expected identity quadrants are therefore D=top-left, B=top-right, C=bottom-left, and A=bottom-right. RustKlap's confident speaker-to-quadrant votes are compared with those reference identities. A result is only a pass when at least three participant labels receive votes and at least 70% of confident votes point to the expected quadrant. Otherwise the artifact records an inconclusive/no-association outcome; the mouth-motion threshold is not relaxed.
