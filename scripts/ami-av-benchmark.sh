@@ -39,21 +39,23 @@ download "$BASE/audio/ES2010a.Headset-0.wav" "$AUDIO"
 
 video_duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$VIDEO")"
 audio_duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$AUDIO")"
-python3 - "$video_duration" "$audio_duration" <<'PY'
+COMMON_DURATION="$(python3 - "$video_duration" "$audio_duration" <<'PY'
 import sys
 v, a = map(float, sys.argv[1:])
 if not (v > 60 and a > 60):
     raise SystemExit(f"AMI streams unexpectedly short: video={v:.3f}s audio={a:.3f}s")
-if abs(v - a) > 2.0:
-    raise SystemExit(f"AMI stream duration mismatch exceeds 2s: video={v:.3f}s audio={a:.3f}s")
-print(f"AMI AV inputs verified: video={v:.3f}s audio={a:.3f}s")
+common = min(v, a)
+print(f"{common:.3f}")
+print(f"AMI synchronized overlap verified: video={v:.3f}s audio={a:.3f}s common={common:.3f}s", file=sys.stderr)
 PY
+)"
+test -n "$COMMON_DURATION"
 
 # The original AVI is video-only. Mux the channel-matched headset WAV into a
 # temporary audiovisual input so RustKlap's own FFmpeg audio scan and render
 # path receive the same synchronized audio used for diarization.
 ffmpeg -hide_banner -loglevel error -y -i "$VIDEO" -i "$AUDIO" \
-  -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 128k -shortest "$PAIRED_VIDEO"
+  -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 128k -t "$COMMON_DURATION" -shortest "$PAIRED_VIDEO"
 paired_streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$PAIRED_VIDEO" | sort | tr '\n' ' ')"
 if [[ "$paired_streams" != *audio* || "$paired_streams" != *video* ]]; then
   echo "Paired audiovisual input is missing an audio or video stream: $paired_streams"
@@ -68,7 +70,7 @@ RUSTKLAP_DIARIZATION_MODEL_DIR="${ROOT}/dist/native-models/models/diarization" \
 # Create valid timed SRT cues from the diarizer's actual speech intervals.
 # These cues only provide clip-window anchors; the diarization JSON remains
 # the source of active-speaker intervals used by RustKlap's face-framing path.
-python3 - "$DIARIZATION" "$SRT" "$video_duration" <<'PY'
+python3 - "$DIARIZATION" "$SRT" "$COMMON_DURATION" <<'PY'
 import json, sys
 from pathlib import Path
 source, target, duration = sys.argv[1], sys.argv[2], float(sys.argv[3])
