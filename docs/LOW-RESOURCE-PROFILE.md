@@ -10,7 +10,7 @@ RustKlap targets entry-level Windows laptops, including systems with 4 GB RAM an
 - Sherpa-ONNX speaker embedding inference uses one CPU thread.
 - The studio handles one request at a time rather than running multiple renders concurrently.
 - 720p output is the default. 1080p is opt-in.
-- Face tracking is optional. When enabled, it samples at 2 frames per second, downsizes to 480 pixels, and uses CPU Haar detection.
+- Face tracking is optional. When enabled, it samples at 4 frames per second, downsizes to 480 pixels, and uses CPU Haar detection. Motion comparisons use a roughly 0.5-second reference interval so the established speaker-confidence threshold is preserved.
 - Automatic audio diarization is optional and is never launched just because a file is opened.
 - Models and executables are prepared in CI and bundled in the release. The end-user does not install Python, PyTorch, CUDA, or a separate model runtime.
 
