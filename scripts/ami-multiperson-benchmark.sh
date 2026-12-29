@@ -56,39 +56,14 @@ download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio
 # common overlap instead of rejecting a valid session because one camera
 # stopped earlier. All source files begin at the session timeline origin;
 # the mosaic and paired audio are explicitly clipped to this shared interval.
-COMMON_DURATION="$(python3 - "$WORK" <<'PY'
-import subprocess,sys
+COMMON_DURATION="$(python3 - "$WORK" "$COMMON_DURATION" <<'PY'
+import json,math,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 root=Path(sys.argv[1])
-cameras=[]
-for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
- p=root/f"ES2010a.{name}.avi"
- d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
- cameras.append((name,d))
-p=root/"ES2010a.Mix-Headset.wav"
-audio=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
-common=min(d for _,d in cameras)
-spread=max(d for _,d in cameras)-common
-if common<60:
- raise SystemExit(f"AMI common camera overlap is unexpectedly short: {cameras}")
-if spread>15.0:
- raise SystemExit(f"AMI camera duration spread exceeds 15 seconds; synchronization needs review: {cameras}")
-if audio+0.25<common:
- raise SystemExit(f"AMI headset audio does not cover the common camera interval: audio={audio:.2f}s cameras={cameras}")
-print(f"{common:.3f}")
-print("Validated common overlap:",", ".join(f"{n}={d:.2f}s" for n,d in cameras),f"audio={audio:.2f}s",file=sys.stderr)
-PY
-)"
-test -n "$COMMON_DURATION"
-echo "Using synchronized common interval: ${COMMON_DURATION}s"
-
-# Convert AMI's manually transcribed segment annotations into speaker intervals.
-# The camera mapping is independent corpus metadata, not inferred by RustKlap.
-python3 - "$WORK" <<'PY'
-import json,sys,xml.etree.ElementTree as ET
-from pathlib import Path
-root=Path(sys.argv[1])
+media_duration=float(sys.argv[2])
 segments=[]
+trimmed=0
+discarded=0
 for speaker in ["A","B","C","D"]:
  path=root/f"ES2010a.{speaker}.segments.xml"
  tree=ET.parse(path)
@@ -101,14 +76,24 @@ for speaker in ["A","B","C","D"]:
    start,end=float(start),float(end)
   except (TypeError,ValueError):
    continue
-  if start>=0 and end>start:
-   segments.append({"start":start,"end":end,"speaker":speaker})
+  if not math.isfinite(start) or not math.isfinite(end) or start<0 or end<=start:
+   raise SystemExit(f"Invalid manual AMI segment for speaker {speaker}: {start!r}..{end!r}")
+  if start>=media_duration:
+   discarded+=1
+   continue
+  if end>media_duration:
+   end=media_duration
+   trimmed+=1
+  if end-start<0.08:
+   discarded+=1
+   continue
+  segments.append({"start":start,"end":end,"speaker":speaker})
 segments.sort(key=lambda x:x["start"])
 speakers={s["speaker"] for s in segments}
 if speakers!={"A","B","C","D"}:
- raise SystemExit(f"Manual AMI reference did not include all four participants: {sorted(speakers)}")
+ raise SystemExit(f"Manual AMI reference did not include all four participants in the synchronized interval: {sorted(speakers)}")
 if len(segments)<20:
- raise SystemExit(f"Unexpectedly few manual speaker segments: {len(segments)}")
+ raise SystemExit(f"Unexpectedly few in-range manual speaker segments: {len(segments)}")
 (root/"speakers.json").write_text(json.dumps({"segments":segments},indent=2),encoding="utf-8")
 mapping={
  "A":{"participant":"PM","camera":"Closeup4","quadrant":"bottom-right"},
@@ -122,12 +107,11 @@ def stamp(t):
  return f"{h:02}:{m:02}:{s:02},{ms:03}"
 blocks=[]
 for s in segments:
- if s["end"]-s["start"]>=0.08:
-  blocks.append(f"{len(blocks)+1}\n{stamp(s['start'])} --> {stamp(s['end'])}\nSpeech {s['speaker']}\n")
+ blocks.append(f"{len(blocks)+1}\n{stamp(s['start'])} --> {stamp(s['end'])}\nSpeech {s['speaker']}\n")
 (root/"speech-activity.srt").write_text("\n".join(blocks),encoding="utf-8")
-print(f"Loaded {len(segments)} manually annotated speech turns across participants {','.join(sorted(speakers))}.")
+print(f"Loaded {len(segments)} in-range manually annotated speech turns across participants {','.join(sorted(speakers))}.")
+print(f"Boundary normalization: clipped={trimmed}, discarded_after_video_end_or_too_short={discarded}, video_duration={media_duration:.3f}s.")
 PY
-
 # Four synchronized close-ups form a 2x2 mosaic:
 # Closeup1 (D), Closeup2 (B), Closeup3 (C), Closeup4 (A).
 ffmpeg -hide_banner -loglevel error -y \
