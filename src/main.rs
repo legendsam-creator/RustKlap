@@ -1078,10 +1078,15 @@ fn face_tracking_crop_expression(
         return Ok(None);
     }
 
+    // This is an offline scan, not a live preview. Use the accurate
+    // pyramid/stride preset because multi-camera composites make each face
+    // smaller than a close-up frame. Keep the relaxed grouping threshold;
+    // temporal tracking and speaker-assignment confidence checks reject
+    // transient false positives downstream.
     let detector = Detector::new(
         bundled_frontalface_cascade(),
-        DetectorConfig::fast()
-            .with_min_size(24)
+        DetectorConfig::accurate()
+            .with_min_size(20)
             .with_min_neighbors(2)
             .with_equalize_hist(true),
     );
@@ -1311,6 +1316,30 @@ fn face_tracking_crop_expression(
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
     else {
+        eprintln!(
+            "[speaker-framing] Diagnostics clip {index:02}: frames={}, dialogue_active_frames={}, face_observations={}, usable_face_observations={}, size_rejected={}, frames_with_faces={}, frames_without_faces={}, motion_samples_over_threshold={}, frames_with_motion_candidates={}, max_mouth_motion={:.3}, confident_speaker_samples={}.",
+            frames.len(),
+            dialogue_active_frames,
+            face_observations_total,
+            usable_face_observations,
+            size_rejected_observations,
+            frames_with_faces,
+            frames_without_faces,
+            eligible_motion_samples,
+            frames_with_motion_candidates,
+            max_mouth_motion,
+            confident_speaker_samples
+        );
+        eprintln!(
+            "[speaker-framing] Decision diagnostics clip {index:02}: distinct_speakers={}, speaker_label_changes={}, overlapping_speech_frames={}, ambiguous_motion_frames={}, assignment_pending_frames={}, assignment_retained_frames={}, assignment_new_frames={}.",
+            distinct_speaker_labels.len(),
+            speaker_label_changes,
+            overlapping_speech_frames,
+            ambiguous_motion_frames,
+            assignment_pending_frames,
+            assignment_retained_frames,
+            assignment_new_frames
+        );
         eprintln!(
             "[speaker-framing] No persistent face was detected in clip {index:02}; using manual crop focus."
         );
