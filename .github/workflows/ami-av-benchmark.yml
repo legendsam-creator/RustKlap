@@ -1,10 +1,7 @@
 name: AMI real audiovisual speaker-face smoke
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -64,14 +61,58 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  ami-single-person:
-    name: Single-person AMI audiovisual benchmark
+  prepare-ami-media:
+    name: Prepare and validate shared AMI fixture
     runs-on: ubuntu-24.04
-    needs: prepare-ami-models
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Check out RustKlap
         uses: actions/checkout@v4
+
+      - name: Restore validated ES2010a fixture cache
+        uses: actions/cache@v4
+        with:
+          path: dist/ami-corpus/
+          key: ami-es2010a-corpus-v1-${{ runner.os }}
+
+      - name: Install lightweight media validation tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl
+
+      - name: Download and validate corpus fixture once
+        env:
+          AMI_CORPUS_DIR: ${{ github.workspace }}/dist/ami-corpus
+        run: bash scripts/prepare-ami-media.sh
+
+      - name: Upload validated AMI fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: ami-es2010a-media
+          path: dist/ami-corpus/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  ami-single-person:
+    name: Single-person AMI audiovisual benchmark
+    runs-on: ubuntu-24.04
+    needs: [prepare-ami-models, prepare-ami-media]
+    timeout-minutes: 90
+    env:
+      AMI_CORPUS_DIR: ${{ github.workspace }}/dist/ami-corpus
+    steps:
+      - name: Check out RustKlap
+        uses: actions/checkout@v4
+
+      - name: Download validated AMI fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-es2010a-media
+          path: dist/ami-corpus
+
+      - name: Verify staged AMI fixture checksums
+        run: (cd dist/ami-corpus && sha256sum --check SHA256SUMS)
+
 
       - name: Install lightweight media/build dependencies
         run: |
@@ -132,11 +173,23 @@ jobs:
   ami-multi-person:
     name: Four-participant AMI benchmark
     runs-on: ubuntu-24.04
-    needs: prepare-ami-models
+    needs: [prepare-ami-models, prepare-ami-media]
     timeout-minutes: 90
+    env:
+      AMI_CORPUS_DIR: ${{ github.workspace }}/dist/ami-corpus
     steps:
       - name: Check out RustKlap
         uses: actions/checkout@v4
+
+      - name: Download validated AMI fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-es2010a-media
+          path: dist/ami-corpus
+
+      - name: Verify staged AMI fixture checksums
+        run: (cd dist/ami-corpus && sha256sum --check SHA256SUMS)
+
 
       - name: Install lightweight media/build dependencies
         run: |
