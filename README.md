@@ -58,7 +58,7 @@ RustKlap can consume timestamped speaker segments from a local diarization tool 
 }
 ```
 
-Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
+Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, and non-empty speaker labels. RustKlap clips a segment that overlaps the video but ends beyond its duration, and discards segments that begin at or after the video end; malformed intervals remain errors. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
 
 ## Native audio-only diarization
 
