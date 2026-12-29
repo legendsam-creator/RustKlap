@@ -84,6 +84,9 @@ jobs:
           rustup default 1.100.1
 
       - name: Resolve locked dependency graph before caching
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          CARGO_NET_RETRY: "5"
         run: cargo generate-lockfile
 
       - name: Download verified AMI model artifact
@@ -95,7 +98,10 @@ jobs:
       - name: Cache Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rustklap-ami-ami-single-person
+          shared-key: rustklap-ami-ami-single-person-native-v2
+
+      - name: Remove potentially incomplete cached sherpa native outputs
+        run: cargo clean -p sherpa-onnx-sys
 
       - name: Build RustKlap with native diarization and face tracking
         run: cargo build --release --locked --features native-diarization
@@ -143,6 +149,9 @@ jobs:
           rustup default 1.100.1
 
       - name: Resolve locked dependency graph before caching
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          CARGO_NET_RETRY: "5"
         run: cargo generate-lockfile
 
       - name: Download verified AMI model artifact
@@ -154,7 +163,10 @@ jobs:
       - name: Cache Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rustklap-ami-ami-multi-person
+          shared-key: rustklap-ami-ami-multi-person-native-v2
+
+      - name: Remove potentially incomplete cached sherpa native outputs
+        run: cargo clean -p sherpa-onnx-sys
 
       - name: Build RustKlap with native diarization and face tracking
         run: cargo build --release --locked --features native-diarization
