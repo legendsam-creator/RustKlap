@@ -1870,7 +1870,7 @@ mod caption_tests {
     #[test]
     fn different_speaker_labels_cannot_claim_the_same_face_track() {
         let mut assignments = std::collections::HashMap::new();
-        let candidates = [(11, 12.0), (22, 10.0)];
+        let candidates = [(11, 16.0), (22, 10.0)];
         for _ in 0..3 {
             let _ = stable_speaker_face_id(&mut assignments, "speaker_a", &candidates, 2.8);
         }
