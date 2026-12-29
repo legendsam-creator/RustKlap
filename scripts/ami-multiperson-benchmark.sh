@@ -93,17 +93,16 @@ echo "Using synchronized common interval: ${COMMON_DURATION}s"
 # Convert AMI's manual speaker-turn annotations to the same bounded interval
 # used by the mosaic and paired headset audio.
 python3 - "$WORK" "$COMMON_DURATION" <<'PY'
-import json,math,sys,xml.etree.ElementTree as ET
+import json, math, sys, xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
+
 root=Path(sys.argv[1])
 media_duration=float(sys.argv[2])
-segments=[]
-trimmed=0
-discarded=0
+raw=[]
 for speaker in ["A","B","C","D"]:
  path=root/f"ES2010a.{speaker}.segments.xml"
- tree=ET.parse(path)
- for node in tree.getroot().iter():
+ for node in ET.parse(path).getroot().iter():
   if node.tag.split("}")[-1]!="segment":
    continue
   start=node.attrib.get("transcriber_start") or node.attrib.get("starttime")
@@ -115,22 +114,44 @@ for speaker in ["A","B","C","D"]:
   if not math.isfinite(start) or not math.isfinite(end) or start<0 or end<=start:
    raise SystemExit(f"Invalid manual AMI segment for speaker {speaker}: {start!r}..{end!r}")
   if start>=media_duration:
-   discarded+=1
    continue
-  if end>media_duration:
-   end=media_duration
-   trimmed+=1
-  if end-start<0.08:
-   discarded+=1
-   continue
-  segments.append({"start":start,"end":end,"speaker":speaker})
-segments.sort(key=lambda x:x["start"])
-speakers={s["speaker"] for s in segments}
-if speakers!={"A","B","C","D"}:
- raise SystemExit(f"Manual AMI reference did not include all four participants in the synchronized interval: {sorted(speakers)}")
-if len(segments)<20:
- raise SystemExit(f"Unexpectedly few in-range manual speaker segments: {len(segments)}")
-(root/"speakers.json").write_text(json.dumps({"segments":segments},indent=2),encoding="utf-8")
+  raw.append({"start":start,"end":min(end,media_duration),"speaker":speaker})
+
+# Keep only spans where exactly one participant is annotated as speaking.
+# Overlapping turns are excluded instead of assigning an arbitrary winner.
+boundaries=sorted({point for item in raw for point in (item["start"],item["end"])})
+exclusive=[]
+for left,right in zip(boundaries,boundaries[1:]):
+ if right-left<0.08:
+  continue
+ active={
+  item["speaker"] for item in raw
+  if item["start"] < right and item["end"] > left
+ }
+ if len(active)!=1:
+  continue
+ speaker=next(iter(active))
+ if exclusive and exclusive[-1]["speaker"]==speaker and abs(exclusive[-1]["end"]-left)<1e-6:
+  exclusive[-1]["end"]=right
+ else:
+  exclusive.append({"start":left,"end":right,"speaker":speaker})
+
+coverage=defaultdict(float)
+turn_counts=defaultdict(int)
+for item in exclusive:
+ coverage[item["speaker"]]+=item["end"]-item["start"]
+ turn_counts[item["speaker"]]+=1
+
+for speaker in ["A","B","C","D"]:
+ if turn_counts[speaker]<10 or coverage[speaker]<12.0:
+  raise SystemExit(
+   f"Insufficient exclusive annotated speech for {speaker}: "
+   f"{turn_counts[speaker]} turns, {coverage[speaker]:.2f}s"
+  )
+
+(root/"speakers.json").write_text(
+ json.dumps({"segments":exclusive},indent=2),encoding="utf-8"
+)
 mapping={
  "A":{"participant":"PM","camera":"Closeup4","quadrant":"bottom-right"},
  "B":{"participant":"ID","camera":"Closeup2","quadrant":"top-right"},
@@ -138,15 +159,35 @@ mapping={
  "D":{"participant":"ME","camera":"Closeup1","quadrant":"top-left"}
 }
 (root/"reference-identities.json").write_text(json.dumps(mapping,indent=2),encoding="utf-8")
+
 def stamp(t):
- ms=round(max(0,t)*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
+ ms=round(max(0,t)*1000)
+ h,ms=divmod(ms,3600000)
+ m,ms=divmod(ms,60000)
+ sec,ms=divmod(ms,1000)
  return f"{h:02}:{m:02}:{sec:02},{ms:03}"
-blocks=[]
-for item in segments:
- blocks.append(f"{len(blocks)+1}\n{stamp(item['start'])} --> {stamp(item['end'])}\nSpeech {item['speaker']}\n")
-(root/"speech-activity.srt").write_text("\n".join(blocks),encoding="utf-8")
-print(f"Loaded {len(segments)} in-range manually annotated speech turns across participants {','.join(sorted(speakers))}.")
-print(f"Boundary normalization: clipped={trimmed}, discarded_after_video_end_or_too_short={discarded}, video_duration={media_duration:.3f}s.")
+
+for speaker in ["A","B","C","D"]:
+ turns=[item for item in exclusive if item["speaker"]==speaker]
+ (root/f"speakers-{speaker}.json").write_text(
+  json.dumps({"segments":turns},indent=2),encoding="utf-8"
+ )
+ blocks=[
+  f"{index}\\n{stamp(item['start'])} --> {stamp(item['end'])}\\nSpeech {speaker}\\n"
+  for index,item in enumerate(turns,1)
+ ]
+ (root/f"speech-activity-{speaker}.srt").write_text(
+  "\\n".join(blocks),encoding="utf-8"
+ )
+ print(
+  f"Participant {speaker}: {len(turns)} exclusive turns, "
+  f"{coverage[speaker]:.2f}s of unambiguous speech."
+ )
+
+print(
+ f"Prepared {len(exclusive)} exclusive speaker turns from {len(raw)} raw "
+ f"annotations; overlapping speech has been excluded from the reference timeline."
+)
 PY
 
 # Four synchronized close-ups form a 2x2 mosaic:
@@ -167,45 +208,95 @@ if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
  exit 1
 fi
 
-set +e
-RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$WORK/four-person-paired.mp4" \
-  --transcript "$WORK/speech-activity.srt" --diarization "$WORK/speakers.json" \
-  --speaker-aware --count 8 --min-seconds 25 --max-seconds 25 \
-  --quality light --aspect-ratio 16:9 --out "$OUTPUT" 2>&1 | tee "$LOG"
-status=${PIPESTATUS[0]}
-set -e
-if [[ "$status" -ne 0 ]]; then
- echo "RustKlap multi-person AV processing failed with exit code $status"
- exit "$status"
-fi
-test -s "$OUTPUT/clip_01.mp4"
+: > "$LOG"
+for speaker in A B C D; do
+  echo "=== Isolated speaker-face test for AMI participant $speaker ===" | tee -a "$LOG"
+  input_json="$WORK/speakers-$speaker.json"
+  input_srt="$WORK/speech-activity-$speaker.srt"
+  speaker_output="$OUTPUT/$speaker"
+  rm -rf "$speaker_output"
 
-# Compare confident face-to-quadrant votes with the independently labelled
-# camera positions. Inconclusive remains a valid benchmark outcome, not a pass.
+  set +e
+  RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$WORK/four-person-paired.mp4" --transcript "$input_srt" --diarization "$input_json" --speaker-aware --count 2 --min-seconds 25 --max-seconds 25 --quality light --aspect-ratio 16:9 --out "$speaker_output" 2>&1 | tee -a "$LOG"
+  status=${PIPESTATUS[0]}
+  set -e
+  if [[ "$status" -ne 0 ]]; then
+    echo "RustKlap face-association run for participant $speaker failed with exit code $status"
+    exit "$status"
+  fi
+  clip_count="$(find "$speaker_output" -maxdepth 1 -type f -name 'clip_*.mp4' -size +0c | wc -l)"
+  if [[ "$clip_count" -lt 1 ]]; then
+    echo "RustKlap produced no benchmark clips for participant $speaker."
+    exit 1
+  fi
+  echo "Participant $speaker: generated $clip_count candidate clip(s)." | tee -a "$LOG"
+done
+
+# Require repeated evidence for all four participants, the correct official
+# camera quadrant, and a globally one-to-one mapping.
 python3 - "$LOG" "$WORK/benchmark-result.txt" <<'PY'
 import re,sys
 from collections import defaultdict
 from pathlib import Path
+
 log=Path(sys.argv[1]).read_text(errors="replace")
-expected={"D":"top-left","B":"top-right","C":"bottom-left","A":"bottom-right"}
+expected={
+ "A":"bottom-right",
+ "B":"top-right",
+ "C":"bottom-left",
+ "D":"top-left",
+}
 votes=defaultdict(lambda:defaultdict(int))
-for speaker,quadrant,count in re.findall(r"identity-vote speaker=(\w+) quadrant=(\w+-\w+) votes=(\d+)",log):
- if speaker in expected: votes[speaker][quadrant]+=int(count)
-correct=total=covered=0
-for speaker in expected:
- row=votes[speaker]; n=sum(row.values())
- if n: covered+=1
- total+=n; correct+=row.get(expected[speaker],0)
+for speaker,quadrant,count in re.findall(
+ r"identity-vote speaker=(\\w+) quadrant=(\\w+-\\w+) votes=(\\d+)",log
+):
+ if speaker in expected:
+  votes[speaker][quadrant]+=int(count)
+
+total=0
+correct=0
+predicted={}
+minimum_votes=3
+for speaker,quadrant in expected.items():
+ row=votes[speaker]
+ count=sum(row.values())
+ total+=count
+ correct+=row.get(quadrant,0)
+ ranked=sorted(row.items(),key=lambda item:(-item[1],item[0]))
+ if count>=minimum_votes and ranked and (
+  len(ranked)==1 or ranked[0][1]>ranked[1][1]
+ ):
+  predicted[speaker]=ranked[0][0]
+
 accuracy=(correct/total) if total else 0.0
-if covered>=3 and accuracy>=0.70:
- result="result=multi-person-quadrant-match-pass"
-elif total:
- result="result=multi-person-quadrant-match-inconclusive"
-else:
- result="result=multi-person-no-confident-face-associations"
-Path(sys.argv[2]).write_text(f"{result}\nparticipants_with_votes={covered}/4\ncorrect_quadrant_votes={correct}\ntotal_quadrant_votes={total}\nquadrant_vote_accuracy={accuracy:.4f}\n",encoding="utf-8")
-print(Path(sys.argv[2]).read_text())
-if result != "result=multi-person-quadrant-match-pass":
- raise SystemExit("Four-participant face-association benchmark did not meet its release gate (at least 3 participants represented and >=70% correct quadrant votes).")
+unique_mapping=len(set(predicted.values()))==len(predicted)
+all_correct=all(predicted.get(speaker)==quadrant for speaker,quadrant in expected.items())
+passed=(
+ len(predicted)==4
+ and unique_mapping
+ and all_correct
+ and accuracy>=0.70
+)
+result="result=multi-person-four-way-speaker-face-pass" if passed else "result=multi-person-speaker-face-inconclusive"
+lines=[
+ result,
+ f"participants_with_repeated_votes={len(predicted)}/4",
+ f"correct_quadrant_votes={correct}",
+ f"total_quadrant_votes={total}",
+ f"quadrant_vote_accuracy={accuracy:.4f}",
+ f"unique_quadrant_predictions={unique_mapping}",
+]
+for speaker,quadrant in expected.items():
+ lines.append(
+  f"speaker_{speaker}_votes={sum(votes[speaker].values())};"
+  f"predicted={predicted.get(speaker,'inconclusive')};expected={quadrant}"
+ )
+Path(sys.argv[2]).write_text("\\n".join(lines)+"\\n",encoding="utf-8")
+print("\\n".join(lines))
+if not passed:
+ raise SystemExit(
+  "Four-participant face-association benchmark did not establish a repeated, "
+  "correct, one-to-one mapping for all four speakers."
+ )
 PY
 echo "Reference labels are manually transcribed AMI speaker turns plus the official session-specific camera/participant map. This is not a human frame-by-frame face annotation study."
