@@ -1852,12 +1852,36 @@ mod caption_tests {
 
     #[test]
     fn diarization_parser_rejects_malformed_timestamps_and_labels() {
-        let invalid_time = r#"{\"segments\":[{\"start\":2.0,\"end\":1.0,\"speaker\":\"speaker_0\"}]}"#;
-        let empty_label = r#"{\"segments\":[{\"start\":0.0,\"end\":1.0,\"speaker\":\" \"}]}"#;
+        let invalid_time = r#"{"segments":[{"start":2.0,"end":1.0,"speaker":"speaker_0"}]}"#;
+        let empty_label = r#"{"segments":[{"start":0.0,"end":1.0,"speaker":" "}]}"#;
         assert!(parse_diarization_json(invalid_time, 5.0).is_err());
         assert!(parse_diarization_json(empty_label, 5.0).is_err());
     }
 
+    #[test]
+    fn diarization_parser_clips_partial_segments_and_discards_segments_after_video_end() {
+        let json = r#"{"segments":[
+            {"start":6.1,"end":7.2,"speaker":"speaker_after"},
+            {"start":4.5,"end":6.0,"speaker":"speaker_partial"},
+            {"start":1.0,"end":2.0,"speaker":"speaker_inside"}
+        ]}"#;
+        let parsed = parse_diarization_json(json, 5.0).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].speaker, "speaker_inside");
+        assert_eq!(parsed[1].speaker, "speaker_partial");
+        assert_eq!(parsed[1].start, 4.5);
+        assert_eq!(parsed[1].end, 5.0);
+        assert_eq!(speaker_at_time(&parsed, 4.9), Some("speaker_partial"));
+        assert_eq!(speaker_at_time(&parsed, 5.0), None);
+    }
+
+    #[test]
+    fn diarization_parser_rejects_when_all_segments_are_after_video_end() {
+        let json = r#"{"segments":[
+            {"start":5.1,"end":6.0,"speaker":"speaker_0"}
+        ]}"#;
+        assert!(parse_diarization_json(json, 5.0).is_err());
+    }
     #[test]
     fn diarization_parser_clips_partial_segments_and_discards_segments_after_video_end() {
         let json = r#"{\"segments\":[
