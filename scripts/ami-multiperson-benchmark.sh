@@ -173,11 +173,11 @@ for speaker in ["A","B","C","D"]:
   json.dumps({"segments":turns},indent=2),encoding="utf-8"
  )
  blocks=[
-  f"{index}\\n{stamp(item['start'])} --> {stamp(item['end'])}\\nSpeech {speaker}\\n"
+  f"{index}\n{stamp(item['start'])} --> {stamp(item['end'])}\nSpeech {speaker}\n"
   for index,item in enumerate(turns,1)
  ]
  (root/f"speech-activity-{speaker}.srt").write_text(
-  "\\n".join(blocks),encoding="utf-8"
+  "\n".join(blocks),encoding="utf-8"
  )
  print(
   f"Participant {speaker}: {len(turns)} exclusive turns, "
@@ -248,7 +248,7 @@ expected={
 }
 votes=defaultdict(lambda:defaultdict(int))
 for speaker,quadrant,count in re.findall(
- r"identity-vote speaker=(\\w+) quadrant=(\\w+-\\w+) votes=(\\d+)",log
+ r"identity-vote speaker=(\w+) quadrant=(\w+-\w+) votes=(\d+)",log
 ):
  if speaker in expected:
   votes[speaker][quadrant]+=int(count)
@@ -291,8 +291,8 @@ for speaker,quadrant in expected.items():
   f"speaker_{speaker}_votes={sum(votes[speaker].values())};"
   f"predicted={predicted.get(speaker,'inconclusive')};expected={quadrant}"
  )
-Path(sys.argv[2]).write_text("\\n".join(lines)+"\\n",encoding="utf-8")
-print("\\n".join(lines))
+Path(sys.argv[2]).write_text("\n".join(lines)+"\n",encoding="utf-8")
+print("\n".join(lines))
 if not passed:
  raise SystemExit(
   "Four-participant face-association benchmark did not establish a repeated, "
