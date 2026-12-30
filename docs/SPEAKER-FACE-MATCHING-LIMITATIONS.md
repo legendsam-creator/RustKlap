@@ -8,7 +8,7 @@ RustKlap's speaker-aware framing is a **visual track-association heuristic**, no
 - The video path samples at 4 frames per second and detects/tracks frontal faces with the bundled CPU detector.
 - The low-rate tracker uses a wider centroid-distance gate and tolerates up to 12 missed samples (three seconds) before closing a track. A primary face track must meet a clip-relative observation minimum (six to twenty samples) and keep at least 80% of its detections in one camera quadrant.
 - For each observed primary face, the video path compares changes in a mouth-region crop with a control region above the mouth. This attempts to discount camera motion, lighting changes and whole-head movement.
-- Missing face detections are treated as unknown observations, not zero mouth motion, and are excluded from the active/inactive sample denominators.
+- Missing face detections and frames without a valid time-separated mouth comparison are treated as unknown observations, not zero mouth motion, and are excluded from the active/inactive sample denominators. A measured comparison with no movement remains a valid zero.
 - Speaker-to-quadrant association is performed over the full clip with a one-to-one constraint. Weak associations may remain unassigned. Overlapping speaker intervals are not treated as a unique active speaker.
 
 ## Validation status
