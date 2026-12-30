@@ -2,9 +2,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MEETING_ID="${AMI_MEETING_ID:-${MEETING_ID}}"
 WORK="${ROOT}/dist/ami-multiperson-benchmark"
 BIN="${ROOT}/target/release/rustklap"
-BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
+BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/${MEETING_ID}"
 CORPUS_DIR="${AMI_CORPUS_DIR:-}"
 ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/segments"
 WORD_ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/words"
@@ -18,11 +19,31 @@ test -x "$BIN"
 command -v ffmpeg >/dev/null
 command -v ffprobe >/dev/null
 
-# ES2010a official mapping from the AMI signal documentation:
-# A=PM=Closeup4, B=ID=Closeup2, C=UI=Closeup3, D=ME=Closeup1.
-# Use the manually transcribed speaker-turn XML (not RustKlap's own diarizer)
-# as the independent reference labels for this benchmark.
-declare -A CAMERA=( [A]=Closeup4 [B]=Closeup2 [C]=Closeup3 [D]=Closeup1 )
+# Camera and participant assignments come from the official AMI signal map
+# for the selected meeting. Quadrants are fixed by the 2x2 mosaic layout.
+declare -A CAMERA=(
+  [A]="${AMI_CAMERA_A:-Closeup4}"
+  [B]="${AMI_CAMERA_B:-Closeup2}"
+  [C]="${AMI_CAMERA_C:-Closeup3}"
+  [D]="${AMI_CAMERA_D:-Closeup1}"
+)
+declare -A PARTICIPANT=(
+  [A]="${AMI_PARTICIPANT_A:-PM}"
+  [B]="${AMI_PARTICIPANT_B:-ID}"
+  [C]="${AMI_PARTICIPANT_C:-UI}"
+  [D]="${AMI_PARTICIPANT_D:-ME}"
+)
+declare -A CAMERA_SEEN=()
+for speaker in A B C D; do
+  camera="${CAMERA[$speaker]}"
+  [[ "$camera" =~ ^Closeup[1-4]$ ]] || { echo "Invalid camera for speaker $speaker: $camera" >&2; exit 1; }
+  [[ -z "${CAMERA_SEEN[$camera]:-}" ]] || { echo "Duplicate camera assignment: $camera" >&2; exit 1; }
+  CAMERA_SEEN[$camera]=1
+done
+export AMI_MEETING_ID="$MEETING_ID"
+export AMI_CAMERA_A="${CAMERA[A]}" AMI_CAMERA_B="${CAMERA[B]}" AMI_CAMERA_C="${CAMERA[C]}" AMI_CAMERA_D="${CAMERA[D]}"
+export AMI_PARTICIPANT_A="${PARTICIPANT[A]}" AMI_PARTICIPANT_B="${PARTICIPANT[B]}" AMI_PARTICIPANT_C="${PARTICIPANT[C]}" AMI_PARTICIPANT_D="${PARTICIPANT[D]}"
+echo "Running AMI ${MEETING_ID} with camera map: A=${CAMERA[A]}, B=${CAMERA[B]}, C=${CAMERA[C]}, D=${CAMERA[D]}"
 
 download() {
   local url="$1" path="$2" tmp="${2}.part"
@@ -52,29 +73,30 @@ download() {
 for speaker in A B C D; do
   camera="${CAMERA[$speaker]}"
   if [[ -n "$CORPUS_DIR" ]]; then
-    cp "$CORPUS_DIR/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
-    cp "$CORPUS_DIR/segments/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
-    cp "$CORPUS_DIR/words/ES2010a.$speaker.words.xml" "$WORK/ES2010a.$speaker.words.xml"
+    cp $CORPUS_DIR/video/${MEETING_ID}.$camera.avi" $WORK/${MEETING_ID}.$camera.avi"
+    cp $CORPUS_DIR/segments/${MEETING_ID}.$speaker.segments.xml" $WORK/${MEETING_ID}.$speaker.segments.xml"
+    cp $CORPUS_DIR/words/${MEETING_ID}.$speaker.words.xml" $WORK/${MEETING_ID}.$speaker.words.xml"
   else
-    download "$BASE/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
-    download "$ANNOTATIONS/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
-    download "$WORD_ANNOTATIONS/ES2010a.$speaker.words.xml" "$WORK/ES2010a.$speaker.words.xml"
+    download "$BASE/video/${MEETING_ID}.$camera.avi" $WORK/${MEETING_ID}.$camera.avi"
+    download "$ANNOTATIONS/${MEETING_ID}.$speaker.segments.xml" $WORK/${MEETING_ID}.$speaker.segments.xml"
+    download "$WORD_ANNOTATIONS/${MEETING_ID}.$speaker.words.xml" $WORK/${MEETING_ID}.$speaker.words.xml"
   fi
 done
 if [[ -n "$CORPUS_DIR" ]]; then
-  cp "$CORPUS_DIR/audio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+  cp $CORPUS_DIR/audio/${MEETING_ID}.Mix-Headset.wav" $WORK/${MEETING_ID}.Mix-Headset.wav"
 else
-  download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/ES2010a.Mix-Headset.wav" "$WORK/ES2010a.Mix-Headset.wav"
+  download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/${MEETING_ID}.Mix-Headset.wav" $WORK/${MEETING_ID}.Mix-Headset.wav"
 fi
 
 # AMI camera recordings can end at slightly different points. Validate the
 # shared timeline interval, then constrain reference turns to that interval.
-COMMON_DURATION="$(python3 - "$WORK" <<'PY'
+COMMON_DURATION="$(python3 - "$WORK" "$MEETING_ID" <<'PY'
 import json, subprocess, sys
 from fractions import Fraction
 from pathlib import Path
 
 root=Path(sys.argv[1])
+meeting_id=sys.argv[2]
 def probe(path, selector):
     result=subprocess.check_output([
         "ffprobe","-v","error","-select_streams",selector,
@@ -92,10 +114,10 @@ def probe(path, selector):
 
 cameras=[]
 for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
-    path=root/f"ES2010a.{name}.avi"
+    path=root/f"{meeting_id}.{name}.avi"
     start,duration,r_fps,avg_fps=probe(path,"v:0")
     cameras.append((name,start,duration,r_fps,avg_fps))
-audio_path=root/"ES2010a.Mix-Headset.wav"
+audio_path=root/f"{meeting_id}.Mix-Headset.wav"
 audio_start,audio_duration,_,_=probe(audio_path,"a:0")
 starts=[item[1] for item in cameras]
 common=min(item[2] for item in cameras)
@@ -134,8 +156,8 @@ echo "Using synchronized common interval: ${COMMON_DURATION}s"
 
 # Convert AMI's manual speaker-turn annotations to the same bounded interval
 # used by the mosaic and paired headset audio.
-python3 - "$WORK" "$COMMON_DURATION" "$ROOT/scripts" <<'PY'
-import json, sys
+python3 - "$WORK" "$COMMON_DURATION" "$ROOT/scripts" "$MEETING_ID" <<'PY'
+import json, os, sys
 from collections import defaultdict
 from pathlib import Path
 sys.path.insert(0, sys.argv[3])
@@ -143,11 +165,12 @@ from ami_word_timeline import build_speech_intervals
 
 root=Path(sys.argv[1])
 media_duration=float(sys.argv[2])
+meeting_id=sys.argv[4]
 raw=[]
 word_counts={}
 for speaker in ["A","B","C","D"]:
- segment_path=root/f"ES2010a.{speaker}.segments.xml"
- word_path=root/f"ES2010a.{speaker}.words.xml"
+ segment_path=root/f"{meeting_id}.{speaker}.segments.xml"
+ word_path=root/f"{meeting_id}.{speaker}.words.xml"
  intervals,count=build_speech_intervals(
   segment_path,word_path,speaker,media_duration,
   pad_before=0.08,pad_after=0.08,merge_gap=0.16
@@ -184,11 +207,19 @@ for speaker in ["A","B","C","D"]:
   raise SystemExit(f"Insufficient exclusive word-timed speech for {speaker}: {turn_counts[speaker]} intervals, {coverage[speaker]:.2f}s")
 
 (root/"speakers.json").write_text(json.dumps({"segments":exclusive},indent=2),encoding="utf-8")
+camera_quadrants={
+ "Closeup1":"top-left",
+ "Closeup2":"top-right",
+ "Closeup3":"bottom-left",
+ "Closeup4":"bottom-right"
+}
 mapping={
- "A":{"participant":"PM","camera":"Closeup4","quadrant":"bottom-right"},
- "B":{"participant":"ID","camera":"Closeup2","quadrant":"top-right"},
- "C":{"participant":"UI","camera":"Closeup3","quadrant":"bottom-left"},
- "D":{"participant":"ME","camera":"Closeup1","quadrant":"top-left"}
+ speaker:{
+  "participant":os.environ[f"AMI_PARTICIPANT_{speaker}"],
+  "camera":os.environ[f"AMI_CAMERA_{speaker}"],
+  "quadrant":camera_quadrants[os.environ[f"AMI_CAMERA_{speaker}"]]
+ }
+ for speaker in ["A","B","C","D"]
 }
 (root/"reference-identities.json").write_text(json.dumps(mapping,indent=2),encoding="utf-8")
 
@@ -222,7 +253,7 @@ for item in raw:
   window_reference.append({"start":round(left-window_start,3),"end":round(right-window_start,3),"speaker":item["speaker"]})
 window_coverage={speaker:sum(item["end"]-item["start"] for item in exclusive if item["speaker"]==speaker and item["start"]<window_end and item["end"]>window_start) for speaker in ["A","B","C","D"]}
 (root/"speakers-benchmark.json").write_text(json.dumps({"segments":window_reference},indent=2),encoding="utf-8")
-(root/"benchmark-window.srt").write_text(f"1\n{stamp(0)} --> {stamp(window_seconds)}\nFour participant camera association acceptance window\n",encoding="utf-8")
+(root/"benchmark-window.srt").write_text(f"1\n{stamp(0)} --> {stamp(window_seconds)}\nFour participant camera association acceptance window for ${MEETING_ID}\n",encoding="utf-8")
 (root/"benchmark-window.json").write_text(json.dumps({"start":window_start,"end":window_end,"seconds":window_seconds,"exclusive_speech_seconds":window_coverage,"word_counts":word_counts,"raw_word_intervals":len(raw),"exclusive_intervals":len(exclusive)},indent=2),encoding="utf-8")
 print(f"Word-timed shared window: {window_start:.0f}-{window_end:.0f}s; "+", ".join(f"{s}={window_coverage[s]:.2f}s" for s in ["A","B","C","D"])+f"; {len(window_reference)} raw intervals, {len(exclusive)} exclusive intervals.")
 
@@ -235,16 +266,16 @@ for speaker in ["A","B","C","D"]:
 print(f"Prepared {len(exclusive)} exclusive intervals from {sum(word_counts.values())} accepted word timings.")
 PY
 # Four synchronized close-ups form a 2x2 mosaic:
-# Closeup1 (D), Closeup2 (B), Closeup3 (C), Closeup4 (A).
+# The fixed tile order is Closeup1, Closeup2, Closeup3, Closeup4; the official session map determines the speakers.
 ffmpeg -hide_banner -loglevel error -y \
-  -i "$WORK/ES2010a.Closeup1.avi" -i "$WORK/ES2010a.Closeup2.avi" \
-  -i "$WORK/ES2010a.Closeup3.avi" -i "$WORK/ES2010a.Closeup4.avi" \
+  -i "$WORK/${MEETING_ID}.Closeup1.avi" -i "$WORK/${MEETING_ID}.Closeup2.avi" \
+  -i "$WORK/${MEETING_ID}.Closeup3.avi" -i "$WORK/${MEETING_ID}.Closeup4.avi" \
   -filter_complex "[0:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v0];[1:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v1];[2:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v2];[3:v]scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2[v3];[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|320_0|0_240|320_240[v]" \
   -map "[v]" -t "$COMMON_DURATION" -an -c:v libx264 -preset ultrafast -crf 28 -pix_fmt yuv420p "$WORK/four-person-mosaic.mp4"
 
 # Pair the actual synchronized headset mix with the four-person video.
 ffmpeg -hide_banner -loglevel error -y -i "$WORK/four-person-mosaic.mp4" \
-  -i "$WORK/ES2010a.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
+  -i $WORK/${MEETING_ID}.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
   -c:v copy -c:a aac -b:a 128k -t "$COMMON_DURATION" -shortest "$WORK/four-person-paired.mp4"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$WORK/four-person-paired.mp4" | sort | tr '\n' ' ')"
 if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
@@ -303,17 +334,21 @@ echo "Shared four-speaker run: generated $clip_count candidate clip." | tee -a "
 
 # Require repeated evidence for all four participants, the correct official
 # camera quadrant, and a globally one-to-one mapping.
-python3 - "$LOG" "$WORK/benchmark-result.txt" <<'PY'
-import re,sys
+python3 - "$LOG" "$WORK/benchmark-result.txt" "$MEETING_ID" <<'PY'
+import os, re, sys
 from collections import defaultdict
 from pathlib import Path
 
 log=Path(sys.argv[1]).read_text(errors="replace")
+camera_quadrants={
+ "Closeup1":"top-left",
+ "Closeup2":"top-right",
+ "Closeup3":"bottom-left",
+ "Closeup4":"bottom-right"
+}
 expected={
- "A":"bottom-right",
- "B":"top-right",
- "C":"bottom-left",
- "D":"top-left",
+ speaker:camera_quadrants[os.environ[f"AMI_CAMERA_{speaker}"]]
+ for speaker in ["A","B","C","D"]
 }
 votes=defaultdict(lambda:defaultdict(int))
 for speaker,quadrant,count in re.findall(
@@ -346,6 +381,7 @@ passed=(
  and all_correct
  and accuracy>=0.70
 )
+meeting_id=sys.argv[3]
 result="result=multi-person-four-way-speaker-face-pass" if passed else "result=multi-person-speaker-face-inconclusive"
 lines=[
  result,
@@ -354,6 +390,7 @@ lines=[
  f"total_quadrant_votes={total}",
  f"quadrant_vote_accuracy={accuracy:.4f}",
  f"unique_quadrant_predictions={unique_mapping}",
+ f"meeting_id={meeting_id}",
 ]
 for speaker,quadrant in expected.items():
  lines.append(
