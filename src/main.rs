@@ -2956,7 +2956,9 @@ mod caption_tests {
                 observations: (0..80).map(|i| (i as f64 * 0.25, 0.35)).collect(),
                 quadrant_observations: [("bottom-left", 76)].into_iter().collect(),
                 quadrant_area: [("bottom-left", 76.0 * 2_500.0)].into_iter().collect(),
-                quadrant_centers: HashMap::new(),
+                quadrant_centers: [("bottom-left", vec![(0.33, 0.81); 76])]
+                    .into_iter()
+                    .collect(),
             },
         );
         // A much larger but short-lived false detection cannot win by area.
@@ -2967,7 +2969,9 @@ mod caption_tests {
                 observations: (0..8).map(|i| (i as f64 * 0.25, 0.35)).collect(),
                 quadrant_observations: [("bottom-left", 8)].into_iter().collect(),
                 quadrant_area: [("bottom-left", 8.0 * 9_000.0)].into_iter().collect(),
-                quadrant_centers: HashMap::new(),
+                quadrant_centers: [("bottom-left", vec![(0.48, 0.94); 8])]
+                    .into_iter()
+                    .collect(),
             },
         );
         // A persistent track that spends most of its time in another quadrant
@@ -2985,7 +2989,10 @@ mod caption_tests {
                     ("bottom-left", 18.0 * 1_800.0),
                     ("top-left", 42.0 * 1_800.0),
                 ].into_iter().collect(),
-                quadrant_centers: HashMap::new(),
+                quadrant_centers: [
+                    ("bottom-left", vec![(0.33, 0.81); 18]),
+                    ("top-left", vec![(0.24, 0.29); 42]),
+                ].into_iter().collect(),
             },
         );
 
