@@ -5,7 +5,7 @@ RustKlap's speaker-aware framing is a **visual track-association heuristic**, no
 ## Current method
 
 - Audio diarization supplies anonymous speaker labels and time intervals.
-- The video path samples at 4 frames per second and detects/tracks frontal faces with the bundled CPU detector.
+- The video path samples at 4 frames per second and detects/tracks frontal faces with the bundled CPU detector. It preserves up to 640 pixels of scan width, so a native 640-pixel four-camera mosaic is no longer reduced to 480 pixels before mouth analysis.
 - The low-rate tracker uses a wider centroid-distance gate and tolerates up to 12 missed samples (three seconds) before closing a track. A primary face track must meet a clip-relative observation minimum (six to twenty samples) and keep at least 80% of its detections in one camera quadrant.
 - For each observed primary face, the video path compares changes in a mouth-region crop with a control region above the mouth. This attempts to discount camera motion, lighting changes and whole-head movement.
 - Missing face detections and frames without a valid time-separated mouth comparison are treated as unknown observations, not zero mouth motion, and are excluded from the active/inactive sample denominators. A measured comparison with no movement remains a valid zero.
