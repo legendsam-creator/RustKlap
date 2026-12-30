@@ -3,11 +3,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORPUS_DIR="${AMI_CORPUS_DIR:-$ROOT/dist/ami-corpus}"
+MEETING_ID="${AMI_MEETING_ID:-${MEETING_ID}}"
+if [[ ! "$MEETING_ID" =~ ^[A-Z]{2}[0-9]{4}[a-z]$ ]]; then
+  echo "Invalid AMI meeting ID: $MEETING_ID" >&2
+  exit 1
+fi
 VIDEO_DIR="$CORPUS_DIR/video"
 AUDIO_DIR="$CORPUS_DIR/audio"
 SEGMENT_DIR="$CORPUS_DIR/segments"
 WORD_DIR="$CORPUS_DIR/words"
-VIDEO_BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
+VIDEO_BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/${MEETING_ID}"
 MIX_BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio"
 ANNOTATION_BASE="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/segments"
 WORD_ANNOTATION_BASE="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/words"
@@ -104,39 +109,43 @@ print(f"Validated {count} timed words in {path.name}.")
 PY
 }
 for camera in Closeup1 Closeup2 Closeup3 Closeup4; do
-  target="$VIDEO_DIR/ES2010a.$camera.avi"
+  target="$VIDEO_DIR/${MEETING_ID}.$camera.avi"
   if [[ ! -s "$target" ]] || ! valid_video "$target"; then
     rm -f "$target" "$target.part"
-    download "$VIDEO_BASE/video/ES2010a.$camera.avi" "$target"
+    download "$VIDEO_BASE/video/${MEETING_ID}.$camera.avi" "$target"
   else
     echo "Reusing validated cached media: $(basename "$target")"
   fi
   valid_video "$target" || { echo "Invalid AMI camera video: $target" >&2; exit 1; }
 done
 
-target="$AUDIO_DIR/ES2010a.Headset-0.wav"
-if [[ ! -s "$target" ]] || ! valid_audio "$target"; then
-  rm -f "$target" "$target.part"
-  download "$VIDEO_BASE/audio/ES2010a.Headset-0.wav" "$target"
+if [[ "${AMI_INCLUDE_SINGLE_PERSON_AUDIO:-1}" == "1" ]]; then
+  target="$AUDIO_DIR/${MEETING_ID}.Headset-0.wav"
+  if [[ ! -s "$target" ]] || ! valid_audio "$target"; then
+    rm -f "$target" "$target.part"
+    download "$VIDEO_BASE/audio/${MEETING_ID}.Headset-0.wav" "$target"
+  else
+    echo "Reusing validated cached media: $(basename "$target")"
+  fi
+  valid_audio "$target" || { echo "Invalid AMI headset audio: $target" >&2; exit 1; }
 else
-  echo "Reusing validated cached media: $(basename "$target")"
+  echo "Skipping the single-person headset channel for this multi-person-only fixture."
 fi
-valid_audio "$target" || { echo "Invalid AMI headset audio: $target" >&2; exit 1; }
 
-target="$AUDIO_DIR/ES2010a.Mix-Headset.wav"
+target="$AUDIO_DIR/${MEETING_ID}.Mix-Headset.wav"
 if [[ ! -s "$target" ]] || ! valid_audio "$target"; then
   rm -f "$target" "$target.part"
-  download "$MIX_BASE/ES2010a.Mix-Headset.wav" "$target"
+  download "$MIX_BASE/${MEETING_ID}.Mix-Headset.wav" "$target"
 else
   echo "Reusing validated cached media: $(basename "$target")"
 fi
 valid_audio "$target" || { echo "Invalid AMI headset mix: $target" >&2; exit 1; }
 
 for speaker in A B C D; do
-  target="$SEGMENT_DIR/ES2010a.$speaker.segments.xml"
+  target="$SEGMENT_DIR/${MEETING_ID}.$speaker.segments.xml"
   if [[ ! -s "$target" ]] || ! valid_segments "$target"; then
     rm -f "$target" "$target.part"
-    download "$ANNOTATION_BASE/ES2010a.$speaker.segments.xml" "$target"
+    download "$ANNOTATION_BASE/${MEETING_ID}.$speaker.segments.xml" "$target"
   else
     echo "Reusing validated cached annotation: $(basename "$target")"
   fi
@@ -144,10 +153,10 @@ for speaker in A B C D; do
 done
 
 for speaker in A B C D; do
-  target="$WORD_DIR/ES2010a.$speaker.words.xml"
+  target="$WORD_DIR/${MEETING_ID}.$speaker.words.xml"
   if [[ ! -s "$target" ]] || ! valid_words "$target"; then
     rm -f "$target" "$target.part"
-    download "$WORD_ANNOTATION_BASE/ES2010a.$speaker.words.xml" "$target"
+    download "$WORD_ANNOTATION_BASE/${MEETING_ID}.$speaker.words.xml" "$target"
   else
     echo "Reusing validated cached word annotation: $(basename "$target")"
   fi
@@ -157,5 +166,5 @@ done
   cd "$CORPUS_DIR"
   find video audio segments words -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
-echo "Prepared the shared ES2010a corpus fixture. SHA-256 manifest:"
+echo "Prepared the shared ${MEETING_ID} corpus fixture. SHA-256 manifest:"
 cat "$CORPUS_DIR/SHA256SUMS"
