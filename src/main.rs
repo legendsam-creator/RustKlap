@@ -766,22 +766,24 @@ fn accumulate_speaker_quadrant_evidence(
     >,
     speakers: &[String],
     active_speaker: Option<&str>,
+    reference_inactive: bool,
     quadrant_motion: [Option<f64>; 4],
 ) {
-    let Some(active_speaker) = active_speaker else {
+    // A missing unique speaker with active overlapping annotations is
+    // ambiguous, not negative evidence. A genuinely unlabeled interval is a
+    // valid inactive reference for every speaker in this clip.
+    if active_speaker.is_none() && !reference_inactive {
         return;
-    };
+    }
     for speaker in speakers {
         let per_quadrant = evidence.entry(speaker.clone()).or_default();
         for (index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-            // A missing primary-face detection is unknown, not evidence of
-            // zero mouth motion. Exclude it from both active and inactive
-            // denominators instead of diluting that camera's score.
+            // Missing face detections and invalid comparisons are unknown.
             let Some(motion) = quadrant_motion[index] else {
                 continue;
             };
             let stats = per_quadrant.entry(quadrant).or_default();
-            if speaker == active_speaker {
+            if active_speaker == Some(speaker.as_str()) {
                 stats.active_motion_sum += motion;
                 stats.active_frames += 1;
                 if motion >= MIN_MOUTH_MOTION {
@@ -1314,7 +1316,7 @@ fn select_primary_face_tracks(
 ) -> std::collections::HashMap<&'static str, u32> {
     let mut best_by_quadrant: std::collections::HashMap<
         &'static str,
-        (u32, f64, usize, f64),
+        (u32, usize, f64),
     > = std::collections::HashMap::new();
 
     for (&track_id, summary) in tracks {
@@ -1341,34 +1343,28 @@ fn select_primary_face_tracks(
                 continue;
             }
 
-            // A tracker can repeatedly lock onto a smaller background false
-            // positive. Rank candidates by accumulated detected face area
-            // (pixel area × observations), not observation count alone.
-            let persistence_area = count as f64 * mean_area;
+            // Prefer repeated observations over accumulated pixel area.
+            // A large but intermittent Haar rectangle must not outrank the
+            // face region that is consistently detected in this quadrant.
             let replace = best_by_quadrant
                 .get(quadrant)
-                .map(|(best_id, best_score, best_count, best_mean_area)| {
-                    persistence_area > *best_score
-                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
-                            && count > *best_count)
-                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
-                            && count == *best_count
-                            && mean_area > *best_mean_area)
-                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
-                            && count == *best_count
+                .map(|(best_id, best_count, best_mean_area)| {
+                    count > *best_count
+                        || (count == *best_count && mean_area > *best_mean_area)
+                        || (count == *best_count
                             && (mean_area - *best_mean_area).abs() <= f64::EPSILON
                             && track_id < *best_id)
                 })
                 .unwrap_or(true);
             if replace {
-                best_by_quadrant.insert(quadrant, (track_id, persistence_area, count, mean_area));
+                best_by_quadrant.insert(quadrant, (track_id, count, mean_area));
             }
         }
     }
 
     best_by_quadrant
         .into_iter()
-        .map(|(quadrant, (track_id, _, _, _))| (quadrant, track_id))
+        .map(|(quadrant, (track_id, _, _))| (quadrant, track_id))
         .collect()
 }
 
@@ -1392,6 +1388,10 @@ fn face_tracking_crop_expression(
         timestamp: f64,
         diarized_speaker: Option<String>,
         dialogue_active: bool,
+        // No reference speaker is annotated in this interval. For a one-speaker
+        // close-up this supplies the target-inactive baseline; overlaps are
+        // separately marked as non-inactive and are ignored.
+        reference_inactive: bool,
         faces: Vec<FrameFace>,
         // Mouth-motion evidence is tied to the persistent face selected for
         // each camera quadrant, not to whichever detector rectangle is largest.
@@ -1512,6 +1512,7 @@ fn face_tracking_crop_expression(
             .filter(|segment| segment.start <= media_timestamp && media_timestamp < segment.end)
             .map(|segment| segment.speaker.as_str())
             .collect::<std::collections::HashSet<_>>();
+        let reference_inactive = active_speakers.is_empty();
         if active_speakers.len() > 1 {
             overlapping_speech_frames += 1;
         }
@@ -1584,6 +1585,7 @@ fn face_tracking_crop_expression(
                 timestamp,
                 diarized_speaker: diarized_speaker.map(str::to_string),
                 dialogue_active,
+                reference_inactive,
                 faces: Vec::new(),
                 quadrant_motion,
                 fallback_center: 0.5,
@@ -1605,6 +1607,7 @@ fn face_tracking_crop_expression(
             timestamp,
             diarized_speaker: diarized_speaker.map(str::to_string),
             dialogue_active,
+            reference_inactive,
             faces: frame_faces,
             quadrant_motion,
             fallback_center: largest_face_center,
@@ -1694,14 +1697,14 @@ fn face_tracking_crop_expression(
                 face.mouth.clone(),
                 face.control.clone(),
             );
-            if observation.dialogue_active {
-                if let Some(motion) = motion {
-                    max_mouth_motion = max_mouth_motion.max(motion);
-                    if motion >= MIN_MOUTH_MOTION {
-                        eligible_motion_samples += 1;
-                    }
-                    observation.quadrant_motion[quadrant_index] = Some(motion);
+            if let Some(motion) = motion {
+                max_mouth_motion = max_mouth_motion.max(motion);
+                if observation.dialogue_active && motion >= MIN_MOUTH_MOTION {
+                    eligible_motion_samples += 1;
                 }
+                // Keep measured motion in reference-inactive intervals too;
+                // the evidence accumulator rejects ambiguous overlap intervals.
+                observation.quadrant_motion[quadrant_index] = Some(motion);
             }
         }
         if observation.dialogue_active
@@ -1836,6 +1839,7 @@ fn face_tracking_crop_expression(
             &mut speaker_quadrant_evidence,
             &speaker_labels,
             observation.diarized_speaker.as_deref(),
+            observation.reference_inactive,
             observation.quadrant_motion,
         );
     }
@@ -2527,7 +2531,7 @@ mod caption_tests {
 
     #[cfg(feature = "face-tracking")]
     #[test]
-    fn primary_face_track_selection_weights_persistence_by_face_area() {
+    fn primary_face_track_selection_prefers_observation_persistence_over_rectangle_area() {
         let mut tracks = HashMap::new();
         let small_frequent = FaceTrackSummary {
             observations: (0..357)
@@ -2550,7 +2554,7 @@ mod caption_tests {
         tracks.insert(40, larger_persistent);
 
         let selected = select_primary_face_tracks(&tracks, 20, 0.80);
-        assert_eq!(selected.get("bottom-left"), Some(&40));
+        assert_eq!(selected.get("bottom-left"), Some(&1));
     }
 
     #[cfg(feature = "face-tracking")]
@@ -2708,6 +2712,7 @@ mod caption_tests {
             &mut evidence,
             &speakers,
             Some("A"),
+            false,
             [Some(4.0), None, Some(2.0), None],
         );
 
@@ -2726,6 +2731,7 @@ mod caption_tests {
             &mut evidence,
             &speakers,
             Some("B"),
+            false,
             [None, Some(3.0), None, None],
         );
         let a_top_right = evidence["A"]["top-right"];
@@ -2734,6 +2740,52 @@ mod caption_tests {
         assert_eq!(b_top_right.active_frames, 1);
         assert_eq!(b_top_right.active_motion_sum, 3.0);
         assert_eq!(b_top_right.active_motion_hits, 1);
+    }
+
+    #[test]
+    fn single_speaker_reference_inactive_intervals_supply_negative_baseline() {
+        let speakers = vec!["PM".to_string()];
+        let mut evidence = HashMap::new();
+
+        for _ in 0..3 {
+            accumulate_speaker_quadrant_evidence(
+                &mut evidence,
+                &speakers,
+                Some("PM"),
+                false,
+                [Some(4.0), None, None, None],
+            );
+        }
+        for _ in 0..3 {
+            accumulate_speaker_quadrant_evidence(
+                &mut evidence,
+                &speakers,
+                None,
+                true,
+                [Some(0.0), None, None, None],
+            );
+        }
+
+        let pm_top_left = evidence["PM"]["top-left"];
+        assert_eq!(pm_top_left.active_frames, 3);
+        assert_eq!(pm_top_left.inactive_frames, 3);
+        assert_eq!(speaker_quadrant_activity_score(&pm_top_left), Some(1.0));
+    }
+
+    #[test]
+    fn overlapping_speech_is_not_misclassified_as_inactive() {
+        let speakers = vec!["A".to_string(), "B".to_string()];
+        let mut evidence = HashMap::new();
+
+        accumulate_speaker_quadrant_evidence(
+            &mut evidence,
+            &speakers,
+            None,
+            false,
+            [Some(4.0), Some(3.0), None, None],
+        );
+
+        assert!(evidence.is_empty());
     }
 
     #[test]

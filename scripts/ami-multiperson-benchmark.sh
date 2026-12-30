@@ -170,7 +170,7 @@ def stamp(t):
 # Select one shared interval containing sufficient exclusive speech from all
 # four participants. RustKlap must see every label in the same render so the
 # cross-speaker face/camera ownership state is exercised rather than reset.
-window_seconds=300.0
+window_seconds=180.0
 candidate_windows=[]
 for start in range(0, max(1, int(media_duration-window_seconds)+1)):
  coverage_window={
@@ -225,6 +225,18 @@ for item in exclusive:
    "end":round(right-window_start,3),
    "speaker":item["speaker"]
   })
+# Preserve overlapping raw annotations in the reference input. RustKlap
+# can distinguish an overlap (ambiguous) from a genuinely unlabeled interval.
+window_reference_segments=[]
+for item in raw:
+ left=max(item["start"],window_start)
+ right=min(item["end"],window_end)
+ if right-left>=0.08:
+  window_reference_segments.append({
+   "start":round(left-window_start,3),
+   "end":round(right-window_start,3),
+   "speaker":item["speaker"]
+  })
 window_coverage={
  speaker:sum(
   item["end"]-item["start"] for item in window_segments
@@ -233,7 +245,7 @@ window_coverage={
  for speaker in ["A","B","C","D"]
 }
 (root/"speakers-benchmark.json").write_text(
- json.dumps({"segments":window_segments},indent=2),encoding="utf-8"
+ json.dumps({"segments":window_reference_segments},indent=2),encoding="utf-8"
 )
 (root/"benchmark-window.srt").write_text(
  f"1\n{stamp(0)} --> {stamp(window_seconds)}\n"
@@ -303,14 +315,20 @@ with open(sys.argv[1],encoding="utf-8") as source:
  print(json.load(source)["start"])
 PY
 )"
+WINDOW_SECONDS="$(python3 - "$WORK/benchmark-window.json" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as source:
+ print(json.load(source)["seconds"])
+PY
+)"
 BENCHMARK_INPUT="$WORK/four-person-benchmark-window.mp4"
 BENCHMARK_OUTPUT="$OUTPUT/shared"
 rm -rf "$BENCHMARK_OUTPUT"
 
-# Trim the synchronized mosaic/audio pair to the shared multi-speaker interval.
-# All reference timestamps and the clip now share one local 0..300s clock.
+# Trim to the exact balanced 180-second reference interval. RustKlap must
+# process this full window rather than rank a second, speaker-imbalanced subclip.
 ffmpeg -hide_banner -loglevel error -y -ss "$WINDOW_START" \
-  -i "$WORK/four-person-paired.mp4" -t 300 \
+  -i "$WORK/four-person-paired.mp4" -t "$WINDOW_SECONDS" \
   -map 0:v:0 -map 0:a:0 -c:v libx264 -preset ultrafast -crf 28 \
   -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$BENCHMARK_INPUT"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$BENCHMARK_INPUT" | sort | tr '\\n' ' ')"
