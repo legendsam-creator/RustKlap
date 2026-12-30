@@ -1337,9 +1337,13 @@ fn face_tracking_crop_expression(
             .with_equalize_hist(true),
     );
     let mut tracker = FaceTracker::new(TrackerConfig {
-        // At 4 fps, six missed frames represent 1.5 seconds. Static close-up
-        // views can briefly lose Haar detections without changing identity.
-        max_age: 6,
+        // This scan samples at 4 fps rather than the 24-30 fps expected by
+        // the tracker's defaults. Allow a wider centroid displacement between
+        // samples and bridge up to three seconds of temporary missed detections.
+        // Camera-quadrant purity and the persistent-track filter below still
+        // reject detections that migrate between regions.
+        centroid_gate: 0.60,
+        max_age: 12,
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, FaceTrackSummary> = HashMap::new();
