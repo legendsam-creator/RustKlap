@@ -75,10 +75,15 @@ jobs:
           path: dist/ami-corpus/
           key: ami-es2010a-corpus-v1-${{ runner.os }}
 
-      - name: Install lightweight media validation tools
+      - name: Ensure lightweight media validation tools
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl
+          set -euo pipefail
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v curl >/dev/null; then
+            echo "ffmpeg, ffprobe and curl are already available on the hosted runner."
+          else
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl
+          fi
 
       - name: Download and validate corpus fixture once
         env:
@@ -114,10 +119,23 @@ jobs:
         run: (cd dist/ami-corpus && sha256sum --check SHA256SUMS)
 
 
-      - name: Install lightweight media/build dependencies
+      - name: Ensure media/build dependencies
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          set -euo pipefail
+          missing=()
+          for tool in ffmpeg ffprobe curl bzip2 cmake; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if ! ldconfig -p 2>/dev/null | grep -Eq 'libclang(-[0-9]+)?\.so'; then
+            missing+=(libclang-dev)
+          fi
+          if (("${#missing[@]}" == 0)); then
+            echo "Media/build tools and libclang are already available on the hosted runner."
+          else
+            echo "Installing missing dependencies: ${missing[*]}"
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          fi
 
       - name: Install pinned Rust toolchain
         run: |
@@ -191,10 +209,23 @@ jobs:
         run: (cd dist/ami-corpus && sha256sum --check SHA256SUMS)
 
 
-      - name: Install lightweight media/build dependencies
+      - name: Ensure media/build dependencies
         run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          set -euo pipefail
+          missing=()
+          for tool in ffmpeg ffprobe curl bzip2 cmake; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if ! ldconfig -p 2>/dev/null | grep -Eq 'libclang(-[0-9]+)?\.so'; then
+            missing+=(libclang-dev)
+          fi
+          if (("${#missing[@]}" == 0)); then
+            echo "Media/build tools and libclang are already available on the hosted runner."
+          else
+            echo "Installing missing dependencies: ${missing[*]}"
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          fi
 
       - name: Install pinned Rust toolchain
         run: |
