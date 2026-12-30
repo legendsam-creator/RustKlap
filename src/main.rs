@@ -1272,8 +1272,8 @@ fn timed_region_motion(
     mouth: Vec<u8>,
     control: Vec<u8>,
 ) -> Option<f64> {
-    const MIN_REFERENCE_GAP: f64 = 0.45;
-    const MAX_REFERENCE_GAP: f64 = 0.75;
+    const MIN_REFERENCE_GAP: f64 = 0.25;
+    const MAX_REFERENCE_GAP: f64 = 0.375;
     let motion = history
         .iter()
         .rev()
@@ -1438,10 +1438,10 @@ fn face_tracking_crop_expression(
         fallback_center: f64,
     }
 
-    // Sample at 4 fps to reduce temporal aliasing of speech movements. Scores
-    // compare signatures separated by approximately 0.5 seconds, preserving
-    // the established motion scale and confidence threshold.
-    const SAMPLE_INTERVAL: f64 = 0.25;
+    // Sample at 8 fps to reduce temporal aliasing of short speech movements.
+    // Compare signatures roughly 0.25-0.375 seconds apart; this retains a
+    // useful movement baseline without skipping brief mouth articulations.
+    const SAMPLE_INTERVAL: f64 = 0.125;
     let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
     if frame_dir.exists() {
         fs::remove_dir_all(&frame_dir)?;
@@ -1458,7 +1458,7 @@ fn face_tracking_crop_expression(
         .arg(format!("{duration:.3}"))
         .args([
             "-vf",
-            "fps=4,scale='min(640,iw)':-2:flags=area,format=gray",
+            "fps=8,scale='min(640,iw)':-2:flags=area,format=gray",
             "-start_number",
             "0",
             "-c:v",
@@ -1501,13 +1501,13 @@ fn face_tracking_crop_expression(
             .with_equalize_hist(true),
     );
     let mut tracker = FaceTracker::new(TrackerConfig {
-        // This scan samples at 4 fps rather than the 24-30 fps expected by
+        // This scan samples at 8 fps rather than the 24-30 fps expected by
         // the tracker's defaults. Allow a wider centroid displacement between
         // samples and bridge up to three seconds of temporary missed detections.
         // Camera-quadrant purity and the persistent-track filter below still
         // reject detections that migrate between regions.
         centroid_gate: 0.60,
-        max_age: 12,
+        max_age: 24,
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, FaceTrackSummary> = HashMap::new();
@@ -1656,10 +1656,10 @@ fn face_tracking_crop_expression(
     // Haar false positives and tracks that jump between quadrants must not vote
     // for a speaker identity merely because they show a large pixel difference.
     // Require a face track to persist for at least 5% of the sampled clip,
-    // with a floor of six observations (1.5 seconds at 4 fps) and a cap of
-    // twenty. Short single-person clips therefore remain testable, while the
-    // long multi-person benchmark retains the stricter twenty-observation gate.
-    let min_primary_track_observations = (frames.len() / 20).clamp(6, 20);
+    // with a floor of twelve observations (1.5 seconds at 8 fps) and a cap of
+    // forty (five seconds). The time-based persistence requirement therefore
+    // stays comparable to the previous 4-fps scan.
+    let min_primary_track_observations = (frames.len() / 20).clamp(12, 40);
     const MIN_PRIMARY_TRACK_PURITY: f64 = 0.80;
     eprintln!(
         "[speaker-framing] primary-face scan frames={} tracks={} min_observations={} min_purity={:.2}",
@@ -2548,20 +2548,20 @@ mod caption_tests {
     #[test]
     fn quadrant_motion_history_survives_face_tracker_id_changes() {
         let mut history = std::collections::VecDeque::new();
-        // These two samples can come from different tracker IDs. Spatial
-        // quadrant history must still compare them on the same camera timeline.
+        // The 0.125-second sample is too close for a stable comparison. The
+        // next sample is 0.25 seconds from the original and can be compared
+        // even when observations came from different tracker IDs.
         assert_eq!(
-            timed_region_motion(
-                &mut history,
-                0.0,
-                vec![20; 24],
-                vec![20; 12],
-            ),
+            timed_region_motion(&mut history, 0.0, vec![20; 24], vec![20; 12]),
+            None
+        );
+        assert_eq!(
+            timed_region_motion(&mut history, 0.125, vec![24; 24], vec![20; 12]),
             None
         );
         let motion = timed_region_motion(
             &mut history,
-            0.5,
+            0.25,
             vec![80; 24],
             vec![20; 12],
         );

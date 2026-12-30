@@ -73,7 +73,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: dist/ami-corpus/
-          key: ami-es2010a-corpus-v1-${{ runner.os }}
+          key: ami-es2010a-corpus-v2-${{ runner.os }}
 
       - name: Ensure lightweight media validation tools
         run: |

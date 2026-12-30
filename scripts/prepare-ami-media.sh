@@ -6,11 +6,13 @@ CORPUS_DIR="${AMI_CORPUS_DIR:-$ROOT/dist/ami-corpus}"
 VIDEO_DIR="$CORPUS_DIR/video"
 AUDIO_DIR="$CORPUS_DIR/audio"
 SEGMENT_DIR="$CORPUS_DIR/segments"
+WORD_DIR="$CORPUS_DIR/words"
 VIDEO_BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
 MIX_BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio"
 ANNOTATION_BASE="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/segments"
+WORD_ANNOTATION_BASE="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/words"
 
-mkdir -p "$VIDEO_DIR" "$AUDIO_DIR" "$SEGMENT_DIR"
+mkdir -p "$VIDEO_DIR" "$AUDIO_DIR" "$SEGMENT_DIR" "$WORD_DIR"
 command -v curl >/dev/null
 command -v ffprobe >/dev/null
 command -v python3 >/dev/null
@@ -77,6 +79,30 @@ print(f"Validated {count} annotated turns in {path.name}.")
 PY
 }
 
+valid_words() {
+  python3 - "$1" <<'PY'
+import math, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+path = Path(sys.argv[1])
+try:
+    root = ET.parse(path).getroot()
+except (ET.ParseError, OSError) as exc:
+    raise SystemExit(f"Invalid AMI word-level NXT XML {path.name}: {exc}")
+count = 0
+for node in root.iter():
+    if node.tag.split("}")[-1] != "w":
+        continue
+    try:
+        start, end = float(node.attrib["starttime"]), float(node.attrib["endtime"])
+    except (KeyError, TypeError, ValueError):
+        continue
+    if math.isfinite(start) and math.isfinite(end) and start >= 0 and end > start and "".join(node.itertext()).strip():
+        count += 1
+if count < 100:
+    raise SystemExit(f"Too few valid timed words in {path.name}: {count}")
+print(f"Validated {count} timed words in {path.name}.")
+PY
+}
 for camera in Closeup1 Closeup2 Closeup3 Closeup4; do
   target="$VIDEO_DIR/ES2010a.$camera.avi"
   if [[ ! -s "$target" ]] || ! valid_video "$target"; then
@@ -117,9 +143,19 @@ for speaker in A B C D; do
   valid_segments "$target"
 done
 
+for speaker in A B C D; do
+  target="$WORD_DIR/ES2010a.$speaker.words.xml"
+  if [[ ! -s "$target" ]] || ! valid_words "$target"; then
+    rm -f "$target" "$target.part"
+    download "$WORD_ANNOTATION_BASE/ES2010a.$speaker.words.xml" "$target"
+  else
+    echo "Reusing validated cached word annotation: $(basename "$target")"
+  fi
+  valid_words "$target"
+done
 (
   cd "$CORPUS_DIR"
-  find video audio segments -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  find video audio segments words -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 echo "Prepared the shared ES2010a corpus fixture. SHA-256 manifest:"
 cat "$CORPUS_DIR/SHA256SUMS"

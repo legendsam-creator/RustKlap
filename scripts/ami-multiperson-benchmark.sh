@@ -7,10 +7,13 @@ BIN="${ROOT}/target/release/rustklap"
 BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2010a"
 CORPUS_DIR="${AMI_CORPUS_DIR:-}"
 ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/segments"
+WORD_ANNOTATIONS="https://huggingface.co/datasets/ggfox00000/dia-AMICorpus-all/resolve/a249db53de253a3a0a864c93a51d613159dfec7c/ami_public_manual_1.6.2/words"
 MODEL_DIR="${ROOT}/dist/native-models/models/diarization"
 OUTPUT="${WORK}/rustklap-output"
 LOG="${WORK}/rustklap-speaker-face.log"
 mkdir -p "$WORK"
+command -v python3 >/dev/null
+python3 "$ROOT/scripts/test_ami_word_timeline.py"
 test -x "$BIN"
 command -v ffmpeg >/dev/null
 command -v ffprobe >/dev/null
@@ -51,9 +54,11 @@ for speaker in A B C D; do
   if [[ -n "$CORPUS_DIR" ]]; then
     cp "$CORPUS_DIR/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
     cp "$CORPUS_DIR/segments/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
+    cp "$CORPUS_DIR/words/ES2010a.$speaker.words.xml" "$WORK/ES2010a.$speaker.words.xml"
   else
     download "$BASE/video/ES2010a.$camera.avi" "$WORK/ES2010a.$camera.avi"
     download "$ANNOTATIONS/ES2010a.$speaker.segments.xml" "$WORK/ES2010a.$speaker.segments.xml"
+    download "$WORD_ANNOTATIONS/ES2010a.$speaker.words.xml" "$WORK/ES2010a.$speaker.words.xml"
   fi
 done
 if [[ -n "$CORPUS_DIR" ]]; then
@@ -65,26 +70,63 @@ fi
 # AMI camera recordings can end at slightly different points. Validate the
 # shared timeline interval, then constrain reference turns to that interval.
 COMMON_DURATION="$(python3 - "$WORK" <<'PY'
-import subprocess,sys
+import json, subprocess, sys
+from fractions import Fraction
 from pathlib import Path
+
 root=Path(sys.argv[1])
+def probe(path, selector):
+    result=subprocess.check_output([
+        "ffprobe","-v","error","-select_streams",selector,
+        "-show_entries","stream=start_time,duration,r_frame_rate,avg_frame_rate:format=start_time,duration",
+        "-of","json",str(path)
+    ],text=True)
+    payload=json.loads(result)
+    if not payload.get("streams"):
+        raise SystemExit(f"No {selector} stream in {path.name}")
+    stream=payload["streams"][0]
+    fmt=payload.get("format",{})
+    start=float(stream.get("start_time",fmt.get("start_time",0.0)))
+    duration=float(fmt.get("duration",stream.get("duration",0.0)))
+    return start,duration,stream.get("r_frame_rate"),stream.get("avg_frame_rate")
+
 cameras=[]
 for name in ["Closeup1","Closeup2","Closeup3","Closeup4"]:
- p=root/f"ES2010a.{name}.avi"
- d=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
- cameras.append((name,d))
-p=root/"ES2010a.Mix-Headset.wav"
-audio=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True))
-common=min(d for _,d in cameras)
-spread=max(d for _,d in cameras)-common
+    path=root/f"ES2010a.{name}.avi"
+    start,duration,r_fps,avg_fps=probe(path,"v:0")
+    cameras.append((name,start,duration,r_fps,avg_fps))
+audio_path=root/"ES2010a.Mix-Headset.wav"
+audio_start,audio_duration,_,_=probe(audio_path,"a:0")
+starts=[item[1] for item in cameras]
+common=min(item[2] for item in cameras)
+spread=max(item[2] for item in cameras)-common
+start_spread=max(starts)-min(starts)
 if common<60:
- raise SystemExit(f"AMI common camera overlap is unexpectedly short: {cameras}")
+    raise SystemExit(f"AMI common camera overlap is unexpectedly short: {cameras}")
 if spread>15.0:
- raise SystemExit(f"AMI camera duration spread exceeds 15 seconds; synchronization needs review: {cameras}")
-if audio+0.25<common:
- raise SystemExit(f"AMI headset audio does not cover the common camera interval: audio={audio:.2f}s cameras={cameras}")
+    raise SystemExit(f"AMI camera duration spread exceeds 15 seconds: {cameras}")
+if start_spread>0.04 or max(abs(value) for value in starts)>0.04:
+    raise SystemExit(f"AMI camera start PTS are not aligned within one 25-fps frame: {cameras}")
+if abs(audio_start)>0.05 or abs(audio_start-min(starts))>0.05:
+    raise SystemExit(f"AMI headset mix start PTS is not aligned within 50ms: audio_start={audio_start:.6f}, cameras={cameras}")
+rates={item[3] for item in cameras}
+if len(rates)!=1:
+    raise SystemExit(f"AMI camera frame-rate declarations differ: {cameras}")
+try:
+    fps=float(Fraction(next(iter(rates))))
+except (ValueError, ZeroDivisionError):
+    raise SystemExit(f"Could not parse AMI camera frame rate: {rates}")
+if abs(fps-25.0)>0.01:
+    raise SystemExit(f"Expected synchronized 25-fps AMI close-ups, got {fps}: {cameras}")
+if audio_duration+0.25<common:
+    raise SystemExit(f"AMI headset mix does not cover the common camera interval: audio={audio_duration:.2f}s cameras={cameras}")
 print(f"{common:.3f}")
-print("Validated common overlap:",", ".join(f"{n}={d:.2f}s" for n,d in cameras),f"audio={audio:.2f}s",file=sys.stderr)
+print(
+    "Validated synchronized inputs:",
+    ", ".join(f"{n} start={s:.3f}s duration={d:.2f}s fps={r}" for n,s,d,r,a in cameras),
+    f"audio start={audio_start:.3f}s duration={audio_duration:.2f}s",
+    file=sys.stderr
+)
 PY
 )"
 test -n "$COMMON_DURATION"
@@ -92,42 +134,38 @@ echo "Using synchronized common interval: ${COMMON_DURATION}s"
 
 # Convert AMI's manual speaker-turn annotations to the same bounded interval
 # used by the mosaic and paired headset audio.
-python3 - "$WORK" "$COMMON_DURATION" <<'PY'
-import json, math, sys, xml.etree.ElementTree as ET
+python3 - "$WORK" "$COMMON_DURATION" "$ROOT/scripts" <<'PY'
+import json, sys
 from collections import defaultdict
 from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from ami_word_timeline import build_speech_intervals
 
 root=Path(sys.argv[1])
 media_duration=float(sys.argv[2])
 raw=[]
+word_counts={}
 for speaker in ["A","B","C","D"]:
- path=root/f"ES2010a.{speaker}.segments.xml"
- for node in ET.parse(path).getroot().iter():
-  if node.tag.split("}")[-1]!="segment":
-   continue
-  start=node.attrib.get("transcriber_start") or node.attrib.get("starttime")
-  end=node.attrib.get("transcriber_end") or node.attrib.get("endtime")
-  try:
-   start,end=float(start),float(end)
-  except (TypeError,ValueError):
-   continue
-  if not math.isfinite(start) or not math.isfinite(end) or start<0 or end<=start:
-   raise SystemExit(f"Invalid manual AMI segment for speaker {speaker}: {start!r}..{end!r}")
-  if start>=media_duration:
-   continue
-  raw.append({"start":start,"end":min(end,media_duration),"speaker":speaker})
+ segment_path=root/f"ES2010a.{speaker}.segments.xml"
+ word_path=root/f"ES2010a.{speaker}.words.xml"
+ intervals,count=build_speech_intervals(
+  segment_path,word_path,speaker,media_duration,
+  pad_before=0.08,pad_after=0.08,merge_gap=0.16
+ )
+ if count<100:
+  raise SystemExit(f"Insufficient timed word annotations for {speaker}: {count}")
+ word_counts[speaker]=count
+ raw.extend(intervals)
+ print(f"Speaker {speaker}: {count} accepted words, {len(intervals)} merged intervals.")
 
-# Keep only spans where exactly one participant is annotated as speaking.
-# Overlapping turns are excluded instead of assigning an arbitrary winner.
+# Overlapping word activity is ambiguous. Only single-speaker intervals are
+# accepted as active evidence; all other labelled spans are excluded.
 boundaries=sorted({point for item in raw for point in (item["start"],item["end"])})
 exclusive=[]
 for left,right in zip(boundaries,boundaries[1:]):
  if right-left<0.08:
   continue
- active={
-  item["speaker"] for item in raw
-  if item["start"] < right and item["end"] > left
- }
+ active={item["speaker"] for item in raw if item["start"]<right and item["end"]>left}
  if len(active)!=1:
   continue
  speaker=next(iter(active))
@@ -141,17 +179,11 @@ turn_counts=defaultdict(int)
 for item in exclusive:
  coverage[item["speaker"]]+=item["end"]-item["start"]
  turn_counts[item["speaker"]]+=1
-
 for speaker in ["A","B","C","D"]:
  if turn_counts[speaker]<10 or coverage[speaker]<12.0:
-  raise SystemExit(
-   f"Insufficient exclusive annotated speech for {speaker}: "
-   f"{turn_counts[speaker]} turns, {coverage[speaker]:.2f}s"
-  )
+  raise SystemExit(f"Insufficient exclusive word-timed speech for {speaker}: {turn_counts[speaker]} intervals, {coverage[speaker]:.2f}s")
 
-(root/"speakers.json").write_text(
- json.dumps({"segments":exclusive},indent=2),encoding="utf-8"
-)
+(root/"speakers.json").write_text(json.dumps({"segments":exclusive},indent=2),encoding="utf-8")
 mapping={
  "A":{"participant":"PM","camera":"Closeup4","quadrant":"bottom-right"},
  "B":{"participant":"ID","camera":"Closeup2","quadrant":"top-right"},
@@ -167,129 +199,41 @@ def stamp(t):
  sec,ms=divmod(ms,1000)
  return f"{h:02}:{m:02}:{sec:02},{ms:03}"
 
-# Select one shared interval containing sufficient exclusive speech from all
-# four participants. RustKlap must see every label in the same render so the
-# cross-speaker face/camera ownership state is exercised rather than reset.
 window_seconds=180.0
 candidate_windows=[]
-for start in range(0, max(1, int(media_duration-window_seconds)+1)):
- coverage_window={
-  speaker:sum(
-   max(0.0,min(item["end"],start+window_seconds)-max(item["start"],start))
-   for item in exclusive if item["speaker"]==speaker
-  )
-  for speaker in ["A","B","C","D"]
- }
+for start in range(0,max(1,int(media_duration-window_seconds)+1)):
+ coverage_window={speaker:sum(max(0.0,min(item["end"],start+window_seconds)-max(item["start"],start)) for item in exclusive if item["speaker"]==speaker) for speaker in ["A","B","C","D"]}
  values=list(coverage_window.values())
- candidate_windows.append((
-  min(values),
-  max(values)-min(values),
-  sum(values),
-  start,
-  coverage_window,
- ))
+ candidate_windows.append((min(values),max(values)-min(values),sum(values),start,coverage_window))
 if not candidate_windows:
  raise SystemExit("Could not find a synchronized four-participant benchmark window.")
-# First maximize the least-covered speaker, then allow a one-second tolerance
-# so a nearly tied window can be selected for much better balance. Prefer the
-# smallest participant-coverage spread; total coverage and earliest start are
-# deterministic tie-breakers rather than incentives for one dominant speaker.
-best_minimum_coverage=max(item[0] for item in candidate_windows)
-balanced_candidates=[
- item for item in candidate_windows
- if item[0] >= best_minimum_coverage-1.0
-]
-minimum_coverage,coverage_spread,total_coverage,selected_start,selected_coverage=min(
- balanced_candidates,
- key=lambda item:(item[1],-item[2],item[3])
-)
-best_window=(
- (minimum_coverage,-coverage_spread,total_coverage,-selected_start),
- selected_start,
- selected_coverage,
-)
-if best_window[0][0]<10.0:
- raise SystemExit(
-  "Could not find a 180-second synchronized window with at least 10.0 seconds "
-  "of exclusive speech from every participant."
- )
-window_start=float(best_window[1])
+best_minimum=max(item[0] for item in candidate_windows)
+balanced=[item for item in candidate_windows if item[0]>=best_minimum-1.0]
+minimum,spread,total,selected_start,selected_coverage=min(balanced,key=lambda item:(item[1],-item[2],item[3]))
+if minimum<10.0:
+ raise SystemExit("Could not find 180 seconds with at least 10 seconds of exclusive word-timed speech from every participant.")
+window_start=float(selected_start)
 window_end=window_start+window_seconds
-window_segments=[]
-for item in exclusive:
- left=max(item["start"],window_start)
- right=min(item["end"],window_end)
- if right-left>=0.08:
-  window_segments.append({
-   "start":round(left-window_start,3),
-   "end":round(right-window_start,3),
-   "speaker":item["speaker"]
-  })
-# Preserve overlapping raw annotations in the reference input. RustKlap
-# can distinguish an overlap (ambiguous) from a genuinely unlabeled interval.
-window_reference_segments=[]
+window_reference=[]
 for item in raw:
  left=max(item["start"],window_start)
  right=min(item["end"],window_end)
  if right-left>=0.08:
-  window_reference_segments.append({
-   "start":round(left-window_start,3),
-   "end":round(right-window_start,3),
-   "speaker":item["speaker"]
-  })
-window_coverage={
- speaker:sum(
-  item["end"]-item["start"] for item in window_segments
-  if item["speaker"]==speaker
- )
- for speaker in ["A","B","C","D"]
-}
-(root/"speakers-benchmark.json").write_text(
- json.dumps({"segments":window_reference_segments},indent=2),encoding="utf-8"
-)
-(root/"benchmark-window.srt").write_text(
- f"1\n{stamp(0)} --> {stamp(window_seconds)}\n"
- "Four participant camera association acceptance window\n",
- encoding="utf-8"
-)
-(root/"benchmark-window.json").write_text(
- json.dumps({
-  "start":window_start,
-  "end":window_end,
-  "seconds":window_seconds,
-  "exclusive_speech_seconds":window_coverage,
-  "turns":len(window_segments)
- },indent=2),encoding="utf-8"
-)
-print(
- f"Shared four-speaker window: {window_start:.0f}-{window_end:.0f}s; "
- + ", ".join(f"{speaker}={window_coverage[speaker]:.2f}s" for speaker in ["A","B","C","D"])
- + f"; {len(window_segments)} exclusive turns."
-)
+  window_reference.append({"start":round(left-window_start,3),"end":round(right-window_start,3),"speaker":item["speaker"]})
+window_coverage={speaker:sum(item["end"]-item["start"] for item in exclusive if item["speaker"]==speaker and item["start"]<window_end and item["end"]>window_start) for speaker in ["A","B","C","D"]}
+(root/"speakers-benchmark.json").write_text(json.dumps({"segments":window_reference},indent=2),encoding="utf-8")
+(root/"benchmark-window.srt").write_text(f"1\\n{stamp(0)} --> {stamp(window_seconds)}\\nFour participant camera association acceptance window\\n",encoding="utf-8")
+(root/"benchmark-window.json").write_text(json.dumps({"start":window_start,"end":window_end,"seconds":window_seconds,"exclusive_speech_seconds":window_coverage,"word_counts":word_counts,"raw_word_intervals":len(raw),"exclusive_intervals":len(exclusive)},indent=2),encoding="utf-8")
+print(f"Word-timed shared window: {window_start:.0f}-{window_end:.0f}s; "+", ".join(f"{s}={window_coverage[s]:.2f}s" for s in ["A","B","C","D"])+f"; {len(window_reference)} raw intervals, {len(exclusive)} exclusive intervals.")
 
 for speaker in ["A","B","C","D"]:
  turns=[item for item in exclusive if item["speaker"]==speaker]
- (root/f"speakers-{speaker}.json").write_text(
-  json.dumps({"segments":turns},indent=2),encoding="utf-8"
- )
- blocks=[
-  f"{index}\n{stamp(item['start'])} --> {stamp(item['end'])}\nSpeech {speaker}\n"
-  for index,item in enumerate(turns,1)
- ]
- (root/f"speech-activity-{speaker}.srt").write_text(
-  "\n".join(blocks),encoding="utf-8"
- )
- print(
-  f"Participant {speaker}: {len(turns)} exclusive turns, "
-  f"{coverage[speaker]:.2f}s of unambiguous speech."
- )
-
-print(
- f"Prepared {len(exclusive)} exclusive speaker turns from {len(raw)} raw "
- f"annotations; overlapping speech has been excluded from the reference timeline."
-)
+ (root/f"speakers-{speaker}.json").write_text(json.dumps({"segments":turns},indent=2),encoding="utf-8")
+ blocks=[f"{i}\\n{stamp(item['start'])} --> {stamp(item['end'])}\\nSpeech {speaker}\\n" for i,item in enumerate(turns,1)]
+ (root/f"speech-activity-{speaker}.srt").write_text("\\n".join(blocks),encoding="utf-8")
+ print(f"Participant {speaker}: {len(turns)} exclusive word-timed intervals, {coverage[speaker]:.2f}s full-meeting activity.")
+print(f"Prepared {len(exclusive)} exclusive intervals from {sum(word_counts.values())} accepted word timings.")
 PY
-
 # Four synchronized close-ups form a 2x2 mosaic:
 # Closeup1 (D), Closeup2 (B), Closeup3 (C), Closeup4 (A).
 ffmpeg -hide_banner -loglevel error -y \
