@@ -324,7 +324,7 @@ set +e
 RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$BENCHMARK_INPUT" \
   --transcript "$WORK/benchmark-window.srt" \
   --diarization "$WORK/speakers-benchmark.json" --speaker-aware \
-  --count 1 --min-seconds 300 --max-seconds 300 \
+  --count 1 --min-seconds 180 --max-seconds 180 \
   --quality light --aspect-ratio 16:9 --out "$BENCHMARK_OUTPUT" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e
