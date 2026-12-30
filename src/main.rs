@@ -758,7 +758,7 @@ fn accumulate_speaker_quadrant_evidence(
     >,
     speakers: &[String],
     active_speaker: Option<&str>,
-    quadrant_motion: [f64; 4],
+    quadrant_motion: [Option<f64>; 4],
 ) {
     let Some(active_speaker) = active_speaker else {
         return;
@@ -766,12 +766,18 @@ fn accumulate_speaker_quadrant_evidence(
     for speaker in speakers {
         let per_quadrant = evidence.entry(speaker.clone()).or_default();
         for (index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+            // A missing primary-face detection is unknown, not evidence of
+            // zero mouth motion. Exclude it from both active and inactive
+            // denominators instead of diluting that camera's score.
+            let Some(motion) = quadrant_motion[index] else {
+                continue;
+            };
             let stats = per_quadrant.entry(quadrant).or_default();
             if speaker == active_speaker {
-                stats.active_motion_sum += quadrant_motion[index];
+                stats.active_motion_sum += motion;
                 stats.active_frames += 1;
             } else {
-                stats.inactive_motion_sum += quadrant_motion[index];
+                stats.inactive_motion_sum += motion;
                 stats.inactive_frames += 1;
             }
         }
@@ -1565,13 +1571,13 @@ fn face_tracking_crop_expression(
     // assignment and crop selection so a transient false box cannot win one
     // stage and then be treated as a different face in the next stage.
     for observation in &frame_observations {
-        let mut quadrant_motion = [0.0_f64; 4];
+        let mut quadrant_motion = [None; 4];
         for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
             let Some(track_id) = primary_face_tracks.get(quadrant) else {
                 continue;
             };
             if let Some(face) = observation.faces.iter().find(|face| face.id == *track_id) {
-                quadrant_motion[quadrant_index] = face.mouth_motion;
+                quadrant_motion[quadrant_index] = Some(face.mouth_motion);
             }
         }
         accumulate_speaker_quadrant_evidence(
@@ -1588,11 +1594,15 @@ fn face_tracking_crop_expression(
         let diagnostic_scores = CAMERA_QUADRANTS
             .iter()
             .map(|quadrant| {
-                let score = per_quadrant
-                    .and_then(|values| values.get(quadrant))
-                    .and_then(speaker_quadrant_activity_score)
+                let Some(stats) = per_quadrant.and_then(|values| values.get(quadrant)) else {
+                    return format!("{}=unobserved", quadrant);
+                };
+                let score = speaker_quadrant_activity_score(stats)
                     .unwrap_or(f64::NEG_INFINITY);
-                format!("{}={:.3}", quadrant, score)
+                format!(
+                    "{}={:.3}(active_samples={},inactive_samples={})",
+                    quadrant, score, stats.active_frames, stats.inactive_frames
+                )
             })
             .collect::<Vec<_>>()
             .join(",");
@@ -2237,6 +2247,40 @@ mod caption_tests {
         assert_eq!(camera_quadrant(0.75, 0.25), "top-right");
         assert_eq!(camera_quadrant(0.25, 0.75), "bottom-left");
         assert_eq!(camera_quadrant(0.75, 0.75), "bottom-right");
+    }
+
+    #[test]
+    fn missing_face_observations_are_excluded_from_motion_evidence() {
+        let speakers = vec!["A".to_string(), "B".to_string()];
+        let mut evidence = HashMap::new();
+
+        accumulate_speaker_quadrant_evidence(
+            &mut evidence,
+            &speakers,
+            Some("A"),
+            [Some(4.0), None, Some(2.0), None],
+        );
+
+        let a_top_left = evidence["A"]["top-left"];
+        assert_eq!(a_top_left.active_motion_sum, 4.0);
+        assert_eq!(a_top_left.active_frames, 1);
+        let b_top_left = evidence["B"]["top-left"];
+        assert_eq!(b_top_left.inactive_motion_sum, 4.0);
+        assert_eq!(b_top_left.inactive_frames, 1);
+        assert!(!evidence["A"].contains_key("top-right"));
+        assert!(!evidence["A"].contains_key("bottom-right"));
+
+        accumulate_speaker_quadrant_evidence(
+            &mut evidence,
+            &speakers,
+            Some("B"),
+            [None, Some(3.0), None, None],
+        );
+        let a_top_right = evidence["A"]["top-right"];
+        let b_top_right = evidence["B"]["top-right"];
+        assert_eq!(a_top_right.inactive_frames, 1);
+        assert_eq!(b_top_right.active_frames, 1);
+        assert_eq!(b_top_right.active_motion_sum, 3.0);
     }
 
     #[test]
