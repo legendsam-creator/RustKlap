@@ -2553,11 +2553,9 @@ mod caption_tests {
             mouth: vec![3; 60],
             control: vec![3; 24],
         };
-        let selected = select_fallback_quadrant_face(
-            &[smaller, larger, other_quadrant],
-            "bottom-left",
-        )
-        .expect("unanchored sparse quadrant should retain its own candidate");
+        let candidates = [smaller, larger, other_quadrant];
+        let selected = select_fallback_quadrant_face(&candidates, "bottom-left")
+            .expect("unanchored sparse quadrant should retain its own candidate");
         assert_eq!(selected.id, 2);
     }
 
