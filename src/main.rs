@@ -1173,6 +1173,50 @@ fn lip_motion_score(
 }
 
 #[cfg(feature = "face-tracking")]
+#[derive(Clone)]
+struct TimedFaceRegions {
+    timestamp: f64,
+    mouth: Vec<u8>,
+    control: Vec<u8>,
+}
+
+// Maintain one history per camera quadrant, not per tracker ID. The detector
+// can assign a new ID to the same visible person after a missed frame or pose
+// change; camera-local history preserves the time-separated comparison.
+#[cfg(feature = "face-tracking")]
+fn timed_region_motion(
+    history: &mut std::collections::VecDeque<TimedFaceRegions>,
+    timestamp: f64,
+    mouth: Vec<u8>,
+    control: Vec<u8>,
+) -> Option<f64> {
+    const MIN_REFERENCE_GAP: f64 = 0.45;
+    const MAX_REFERENCE_GAP: f64 = 0.75;
+    let motion = history
+        .iter()
+        .rev()
+        .find(|previous| {
+            let gap = timestamp - previous.timestamp;
+            (MIN_REFERENCE_GAP..=MAX_REFERENCE_GAP).contains(&gap)
+        })
+        .map(|previous| {
+            lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
+        });
+    history.push_back(TimedFaceRegions {
+        timestamp,
+        mouth,
+        control,
+    });
+    while history
+        .front()
+        .is_some_and(|sample| timestamp - sample.timestamp > 1.5)
+    {
+        history.pop_front();
+    }
+    motion
+}
+
+#[cfg(feature = "face-tracking")]
 #[derive(Default)]
 struct FaceTrackSummary {
     total_area: f64,
@@ -1254,22 +1298,12 @@ fn face_tracking_crop_expression(
     use rsface::tracker::{FaceTracker, TrackerConfig};
     use std::collections::HashMap;
 
-    #[derive(Clone)]
-    struct TimedFaceRegions {
-        timestamp: f64,
-        mouth: Vec<u8>,
-        control: Vec<u8>,
-    }
-
     #[derive(Clone, Copy)]
     struct FrameFace {
         id: u32,
         center: f64,
         quadrant: &'static str,
         area: f64,
-        // None means there was no usable comparison frame; Some(0.0) means
-        // the comparison ran and measured no localized mouth movement.
-        mouth_motion: Option<f64>,
     }
 
     #[derive(Clone)]
@@ -1277,6 +1311,9 @@ fn face_tracking_crop_expression(
         timestamp: f64,
         diarized_speaker: Option<String>,
         faces: Vec<FrameFace>,
+        // Mouth-motion evidence is tied to the camera quadrant's dominant
+        // face, so transient tracker-ID changes do not reset its history.
+        quadrant_motion: [Option<f64>; 4],
         fallback_center: f64,
     }
 
@@ -1356,8 +1393,10 @@ fn face_tracking_crop_expression(
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, FaceTrackSummary> = HashMap::new();
-    let mut previous_regions: HashMap<u32, std::collections::VecDeque<TimedFaceRegions>> =
-        HashMap::new();
+    let mut previous_quadrant_regions: HashMap<
+        &'static str,
+        std::collections::VecDeque<TimedFaceRegions>,
+    > = HashMap::new();
     let mut crop_path: Vec<(f64, f64)> = Vec::new();
     let mut confident_speaker_samples = 0usize;
     let mut speaker_switches = 0usize;
@@ -1422,6 +1461,10 @@ fn face_tracking_crop_expression(
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
         let mut frame_faces = Vec::new();
+        // Keep only the largest valid face signature in each camera quadrant
+        // for this frame. AMI's four close-ups each contain one principal face.
+        let mut quadrant_regions: [Option<(f64, Vec<u8>, Vec<u8>)>; 4] =
+            std::array::from_fn(|_| None);
 
         for face in tracked {
             face_observations_total += 1;
@@ -1439,34 +1482,16 @@ fn face_tracking_crop_expression(
             // lips. The upper-face patch remains a control for head/camera motion.
             let mouth = face_region_signature(&frame, &face.rect, (0.30, 0.70), (0.56, 0.88), (10, 6));
             let control = face_region_signature(&frame, &face.rect, (0.20, 0.80), (0.22, 0.48), (8, 3));
-            let history = previous_regions.entry(face.id).or_default();
-            let motion = history
+            let quadrant_index = CAMERA_QUADRANTS
                 .iter()
-                .rev()
-                .find(|previous| {
-                    let gap = timestamp - previous.timestamp;
-                    (MOTION_REFERENCE_MIN_GAP..=MOTION_REFERENCE_MAX_GAP).contains(&gap)
-                })
-                .map(|previous| {
-                    lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
-                });
-            history.push_back(TimedFaceRegions {
-                timestamp,
-                mouth,
-                control,
-            });
-            while history
-                .front()
-                .is_some_and(|sample| timestamp - sample.timestamp > 1.5)
+                .position(|candidate| *candidate == quadrant)
+                .expect("camera quadrant must be registered");
+            let selected_region = &mut quadrant_regions[quadrant_index];
+            if selected_region
+                .as_ref()
+                .is_none_or(|(largest_area, _, _)| area as f64 > *largest_area)
             {
-                history.pop_front();
-            }
-
-            if let Some(motion) = motion {
-                max_mouth_motion = max_mouth_motion.max(motion);
-                if dialogue_active && motion >= MIN_MOUTH_MOTION {
-                    eligible_motion_samples += 1;
-                }
+                *selected_region = Some((area as f64, mouth, control));
             }
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
@@ -1483,8 +1508,25 @@ fn face_tracking_crop_expression(
                 center: center.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
-                mouth_motion: if dialogue_active { motion } else { None },
             });
+        }
+
+        let mut quadrant_motion = [None; 4];
+        for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+            let Some((_, mouth, control)) = quadrant_regions[quadrant_index].take() else {
+                continue;
+            };
+            let history = previous_quadrant_regions.entry(*quadrant).or_default();
+            let motion = timed_region_motion(history, timestamp, mouth, control);
+            if dialogue_active {
+                if let Some(motion) = motion {
+                    max_mouth_motion = max_mouth_motion.max(motion);
+                    if motion >= MIN_MOUTH_MOTION {
+                        eligible_motion_samples += 1;
+                    }
+                    quadrant_motion[quadrant_index] = Some(motion);
+                }
+            }
         }
 
         if frame_faces.is_empty() {
@@ -1493,6 +1535,7 @@ fn face_tracking_crop_expression(
                 timestamp,
                 diarized_speaker: diarized_speaker.map(str::to_string),
                 faces: Vec::new(),
+                quadrant_motion,
                 fallback_center: 0.5,
             });
             continue;
@@ -1509,9 +1552,10 @@ fn face_tracking_crop_expression(
             .copied()
             .expect("non-empty frame face list");
         if dialogue_active
-            && frame_faces
+            && quadrant_motion
                 .iter()
-                .any(|face| face.mouth_motion.is_some_and(|motion| motion >= MIN_MOUTH_MOTION))
+                .flatten()
+                .any(|motion| *motion >= MIN_MOUTH_MOTION)
         {
             frames_with_motion_candidates += 1;
         }
@@ -1519,6 +1563,7 @@ fn face_tracking_crop_expression(
             timestamp,
             diarized_speaker: diarized_speaker.map(str::to_string),
             faces: frame_faces,
+            quadrant_motion,
             fallback_center: largest_face.center,
         });
     }
@@ -1639,25 +1684,15 @@ fn face_tracking_crop_expression(
         }
     }
 
-    // Revisit the sampled frames, but only use each quadrant's persistent
-    // primary face track. The same filtered observations drive both identity
-    // assignment and crop selection so a transient false box cannot win one
-    // stage and then be treated as a different face in the next stage.
+    // Speaker-to-camera evidence follows the dominant face in each fixed
+    // camera quadrant over time. It intentionally does not require the face
+    // tracker to preserve one ID across missed detections or pose changes.
     for observation in &frame_observations {
-        let mut quadrant_motion = [None; 4];
-        for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-            let Some(track_id) = primary_face_tracks.get(quadrant) else {
-                continue;
-            };
-            if let Some(face) = observation.faces.iter().find(|face| face.id == *track_id) {
-                quadrant_motion[quadrant_index] = face.mouth_motion;
-            }
-        }
         accumulate_speaker_quadrant_evidence(
             &mut speaker_quadrant_evidence,
             &speaker_labels,
             observation.diarized_speaker.as_deref(),
-            quadrant_motion,
+            observation.quadrant_motion,
         );
     }
 
@@ -1716,15 +1751,21 @@ fn face_tracking_crop_expression(
                             .find(|face| face.id == *track_id && face.quadrant == *quadrant)
                             .copied()
                     });
+                let quadrant_index = CAMERA_QUADRANTS
+                    .iter()
+                    .position(|candidate| *candidate == *quadrant)
+                    .expect("assigned quadrant must be registered");
+                if observation.quadrant_motion[quadrant_index]
+                    .is_some_and(|motion| motion >= MIN_MOUTH_MOTION)
+                {
+                    *identity_votes
+                        .entry(label.to_string())
+                        .or_default()
+                        .entry(*quadrant)
+                        .or_default() += 1;
+                    confident_speaker_samples += 1;
+                }
                 if let Some(face) = selected_face {
-                    if face.mouth_motion.is_some_and(|motion| motion >= MIN_MOUTH_MOTION) {
-                        *identity_votes
-                            .entry(label.to_string())
-                            .or_default()
-                            .entry(*quadrant)
-                            .or_default() += 1;
-                        confident_speaker_samples += 1;
-                    }
                     chosen_center = Some(face.center);
                     last_center_by_speaker.insert(label.to_string(), face.center);
                 } else {
@@ -2298,6 +2339,30 @@ mod caption_tests {
         let previous_control = [20, 20, 20, 20];
         let current_control = [22, 21, 19, 20];
         assert!(lip_motion_score(&previous_mouth, &current_mouth, &previous_control, &current_control) > 20.0);
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn quadrant_motion_history_survives_face_tracker_id_changes() {
+        let mut history = std::collections::VecDeque::new();
+        // These two samples can come from different tracker IDs. Spatial
+        // quadrant history must still compare them on the same camera timeline.
+        assert_eq!(
+            timed_region_motion(
+                &mut history,
+                0.0,
+                vec![20; 24],
+                vec![20; 12],
+            ),
+            None
+        );
+        let motion = timed_region_motion(
+            &mut history,
+            0.5,
+            vec![80; 24],
+            vec![20; 12],
+        );
+        assert!(motion.is_some_and(|value| value > 2.8));
     }
 
     #[test]
