@@ -18,7 +18,7 @@ RustKlap is a lightweight, local-first Rust application for turning long videos 
 - Optional opening hook/title overlay for the first 3.5 seconds, editable for each clip re-render.
 - SRT and ASS caption exports.
 - Manual horizontal crop focus for positioning the subject in vertical output.
-- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 2 fps and compares lower-face motion with upper-face motion. It can use subtitle timing or a supplied audio diarization JSON timeline to associate timestamped speaker labels with visible face tracks; it smooths crop movement and falls back to the dominant persistent face when confidence is weak. The native Windows build can generate audio speaker timestamps with its bundled CPU diarization model; an external adapter remains available as an advanced fallback.
+- Optional local speaker-aware reframing: a bundled Haar cascade tracks visible faces at 4 fps and compares lower-face motion with upper-face motion across an approximately 0.5-second interval. It can use subtitle timing or a supplied audio diarization JSON timeline to associate timestamped speaker labels with visible face tracks; when diarization is supplied, candidate ranking also favours windows with substantive annotated speaker activity. Crop-control expressions are bounded to 48 anchors without reducing the full-rate motion scan. RustKlap prevents different speaker labels from claiming the same face track and falls back to the dominant persistent face when confidence is weak. The native Windows build can generate audio speaker timestamps with its bundled CPU diarization model; an external adapter remains available as an advanced fallback.
 - CSV clip manifest with timestamps, score and transcript excerpt.
 - Browser transcript editor: change SRT text/timing, set clip in/out points, edit an opening hook/title overlay, split a rendered clip into two saved parts with separate, time-adjusted SRT captions, split saved edits or split parts again, and render MP4 revisions from clean intermediates.
 - Clip sequencing: drag clips into order, include or exclude edits, and export one local MP4 from compatible clips in a session; choose fast hard cuts or a 0.5-second video/audio crossfade.
@@ -58,7 +58,7 @@ RustKlap can consume timestamped speaker segments from a local diarization tool 
 }
 ```
 
-Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, stay within the video duration, and use non-empty speaker labels. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. RustKlap validates this file. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
+Times are seconds from the beginning of the source video. Segments must have finite, non-negative start times, end after start, and non-empty speaker labels. RustKlap clips a segment that overlaps the video but ends beyond its duration, and discards segments that begin at or after the video end; malformed intervals remain errors. Overlapping speaker segments are allowed but are treated as ambiguous for single-person crop selection. Native builds can generate the same format with `--diarization-auto` using the bundled model files; an external engine remains an advanced fallback.
 
 ## Native audio-only diarization
 
