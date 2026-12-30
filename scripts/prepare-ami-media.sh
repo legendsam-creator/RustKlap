@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORPUS_DIR="${AMI_CORPUS_DIR:-$ROOT/dist/ami-corpus}"
-MEETING_ID="${AMI_MEETING_ID:-${MEETING_ID}}"
+MEETING_ID="${AMI_MEETING_ID:-ES2010a}"
 if [[ ! "$MEETING_ID" =~ ^[A-Z]{2}[0-9]{4}[a-z]$ ]]; then
   echo "Invalid AMI meeting ID: $MEETING_ID" >&2
   exit 1
