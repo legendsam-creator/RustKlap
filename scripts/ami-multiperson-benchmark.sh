@@ -171,7 +171,7 @@ def stamp(t):
 # four participants. RustKlap must see every label in the same render so the
 # cross-speaker face/camera ownership state is exercised rather than reset.
 window_seconds=180.0
-best_window=None
+candidate_windows=[]
 for start in range(0, max(1, int(media_duration-window_seconds)+1)):
  coverage_window={
   speaker:sum(
@@ -180,10 +180,35 @@ for start in range(0, max(1, int(media_duration-window_seconds)+1)):
   )
   for speaker in ["A","B","C","D"]
  }
- key=(min(coverage_window.values()),sum(coverage_window.values()),-start)
- if best_window is None or key>best_window[0]:
-  best_window=(key,start,coverage_window)
-if best_window is None or best_window[0][0]<10.0:
+ values=list(coverage_window.values())
+ candidate_windows.append((
+  min(values),
+  max(values)-min(values),
+  sum(values),
+  start,
+  coverage_window,
+ ))
+if not candidate_windows:
+ raise SystemExit("Could not find a synchronized four-participant benchmark window.")
+# First maximize the least-covered speaker, then allow a one-second tolerance
+# so a nearly tied window can be selected for much better balance. Prefer the
+# smallest participant-coverage spread; total coverage and earliest start are
+# deterministic tie-breakers rather than incentives for one dominant speaker.
+best_minimum_coverage=max(item[0] for item in candidate_windows)
+balanced_candidates=[
+ item for item in candidate_windows
+ if item[0] >= best_minimum_coverage-1.0
+]
+minimum_coverage,coverage_spread,total_coverage,selected_start,selected_coverage=min(
+ balanced_candidates,
+ key=lambda item:(item[1],-item[2],item[3])
+)
+best_window=(
+ (minimum_coverage,-coverage_spread,total_coverage,-selected_start),
+ selected_start,
+ selected_coverage,
+)
+if best_window[0][0]<10.0:
  raise SystemExit(
   "Could not find a 180-second synchronized window with at least 10.0 seconds "
   "of exclusive speech from every participant."
