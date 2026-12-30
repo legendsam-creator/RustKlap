@@ -1179,6 +1179,7 @@ struct FaceTrackSummary {
     observations: Vec<(f64, f64)>,
     quadrant_observations: std::collections::HashMap<&'static str, usize>,
     quadrant_area: std::collections::HashMap<&'static str, f64>,
+    quadrant_centers: std::collections::HashMap<&'static str, Vec<(f64, f64)>>,
 }
 
 #[cfg(feature = "face-tracking")]
@@ -1469,6 +1470,11 @@ fn face_tracking_crop_expression(
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
             *summary.quadrant_observations.entry(quadrant).or_default() += 1;
             *summary.quadrant_area.entry(quadrant).or_default() += area as f64;
+            summary
+                .quadrant_centers
+                .entry(quadrant)
+                .or_default()
+                .push((center.clamp(0.0, 1.0), center_y.clamp(0.0, 1.0)));
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
@@ -1576,14 +1582,24 @@ fn face_tracking_crop_expression(
                             .join(",")
                     })
                     .unwrap_or_default();
-                Some((track_id, count, purity, labels))
+                let centers = summary.quadrant_centers.get(quadrant)?;
+                if centers.is_empty() {
+                    return None;
+                }
+                let mean_x = centers.iter().map(|point| point.0).sum::<f64>() / centers.len() as f64;
+                let mean_y = centers.iter().map(|point| point.1).sum::<f64>() / centers.len() as f64;
+                let mean_area = summary.quadrant_area
+                    .get(quadrant)
+                    .copied()
+                    .unwrap_or(0.0) / count.max(1) as f64;
+                Some((track_id, count, purity, labels, mean_x, mean_y, mean_area))
             })
             .collect::<Vec<_>>();
         candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-        for (track_id, count, purity, labels) in candidates.into_iter().take(8) {
+        for (track_id, count, purity, labels, mean_x, mean_y, mean_area) in candidates.into_iter().take(8) {
             eprintln!(
-                "[speaker-framing] track-candidate quadrant={} track_id={} observations={} purity={:.3} speaker_samples=[{}]",
-                quadrant, track_id, count, purity, labels
+                "[speaker-framing] track-candidate quadrant={} track_id={} observations={} purity={:.3} center=({:.3},{:.3}) mean_area={:.1} speaker_samples=[{}]",
+                quadrant, track_id, count, purity, mean_x, mean_y, mean_area, labels
             );
         }
     }
