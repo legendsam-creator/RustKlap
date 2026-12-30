@@ -1322,8 +1322,6 @@ fn face_tracking_crop_expression(
     // the established motion scale and confidence threshold.
     const SAMPLE_INTERVAL: f64 = 0.25;
     const MIN_MOUTH_MOTION: f64 = 2.8;
-    const MOTION_REFERENCE_MIN_GAP: f64 = 0.45;
-    const MOTION_REFERENCE_MAX_GAP: f64 = 0.75;
     let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
     if frame_dir.exists() {
         fs::remove_dir_all(&frame_dir)?;
