@@ -1534,6 +1534,60 @@ fn face_tracking_crop_expression(
         min_primary_track_observations,
         MIN_PRIMARY_TRACK_PURITY,
     );
+    // Show whether camera-specific detections are fragmented across several
+    // short-lived IDs. This is diagnostic only; it does not change which
+    // tracks are selected or the speaker assignment.
+    let mut track_speaker_observations: HashMap<u32, HashMap<String, usize>> = HashMap::new();
+    for observation in &frame_observations {
+        if let Some(label) = observation.diarized_speaker.as_deref() {
+            for face in &observation.faces {
+                *track_speaker_observations
+                    .entry(face.id)
+                    .or_default()
+                    .entry(label.to_string())
+                    .or_default() += 1;
+            }
+        }
+    }
+    for quadrant in CAMERA_QUADRANTS {
+        let mut candidates = track_summaries
+            .iter()
+            .filter_map(|(&track_id, summary)| {
+                let count = summary.quadrant_observations.get(quadrant).copied()?;
+                if count < 3 {
+                    return None;
+                }
+                let purity = count as f64 / summary.observations.len().max(1) as f64;
+                if purity < MIN_PRIMARY_TRACK_PURITY {
+                    return None;
+                }
+                let labels = track_speaker_observations
+                    .get(&track_id)
+                    .map(|counts| {
+                        let mut entries = counts
+                            .iter()
+                            .map(|(speaker, count)| (speaker.as_str(), *count))
+                            .collect::<Vec<_>>();
+                        entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
+                        entries
+                            .into_iter()
+                            .map(|(speaker, count)| format!("{}:{}", speaker, count))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                Some((track_id, count, purity, labels))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        for (track_id, count, purity, labels) in candidates.into_iter().take(8) {
+            eprintln!(
+                "[speaker-framing] track-candidate quadrant={} track_id={} observations={} purity={:.3} speaker_samples=[{}]",
+                quadrant, track_id, count, purity, labels
+            );
+        }
+    }
+
     for quadrant in CAMERA_QUADRANTS {
         if let Some(track_id) = primary_face_tracks.get(quadrant) {
             let summary = track_summaries
