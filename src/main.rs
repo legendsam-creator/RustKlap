@@ -1181,10 +1181,53 @@ struct TimedFaceRegions {
 }
 
 #[cfg(feature = "face-tracking")]
-struct FaceRegionCandidate {
+#[derive(Clone)]
+struct FrameFace {
+    id: u32,
+    center: f64,
+    center_y: f64,
+    quadrant: &'static str,
     area: f64,
     mouth: Vec<u8>,
     control: Vec<u8>,
+}
+
+#[cfg(feature = "face-tracking")]
+fn select_primary_quadrant_face<'a>(
+    faces: &'a [FrameFace],
+    quadrant: &'static str,
+    primary_track_id: u32,
+    anchor: (f64, f64),
+    max_center_drift: f64,
+) -> Option<&'a FrameFace> {
+    if let Some(primary) = faces
+        .iter()
+        .find(|face| face.id == primary_track_id && face.quadrant == quadrant)
+    {
+        return Some(primary);
+    }
+
+    faces
+        .iter()
+        .filter(|face| face.quadrant == quadrant)
+        .filter_map(|face| {
+            let dx = face.center - anchor.0;
+            let dy = face.center_y - anchor.1;
+            let distance = (dx * dx + dy * dy).sqrt();
+            (distance <= max_center_drift).then_some((distance, face))
+        })
+        .min_by(|(left_distance, left_face), (right_distance, right_face)| {
+            left_distance
+                .partial_cmp(right_distance)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    right_face
+                        .area
+                        .partial_cmp(&left_face.area)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })
+        .map(|(_, face)| face)
 }
 
 // Maintain one history per camera quadrant, not per tracker ID. The detector
@@ -1305,21 +1348,14 @@ fn face_tracking_crop_expression(
     use rsface::tracker::{FaceTracker, TrackerConfig};
     use std::collections::HashMap;
 
-    #[derive(Clone, Copy)]
-    struct FrameFace {
-        id: u32,
-        center: f64,
-        quadrant: &'static str,
-        area: f64,
-    }
-
     #[derive(Clone)]
     struct FaceFrameObservation {
         timestamp: f64,
         diarized_speaker: Option<String>,
+        dialogue_active: bool,
         faces: Vec<FrameFace>,
-        // Mouth-motion evidence is tied to the camera quadrant's dominant
-        // face, so transient tracker-ID changes do not reset its history.
+        // Mouth-motion evidence is tied to the persistent face selected for
+        // each camera quadrant, not to whichever detector rectangle is largest.
         quadrant_motion: [Option<f64>; 4],
         fallback_center: f64,
     }
@@ -1398,10 +1434,6 @@ fn face_tracking_crop_expression(
         ..TrackerConfig::default()
     });
     let mut track_summaries: HashMap<u32, FaceTrackSummary> = HashMap::new();
-    let mut previous_quadrant_regions: HashMap<
-        &'static str,
-        std::collections::VecDeque<TimedFaceRegions>,
-    > = HashMap::new();
     let mut crop_path: Vec<(f64, f64)> = Vec::new();
     let mut confident_speaker_samples = 0usize;
     let mut speaker_switches = 0usize;
@@ -1468,9 +1500,6 @@ fn face_tracking_crop_expression(
         let mut frame_faces = Vec::new();
         // Keep only the largest valid face signature in each camera quadrant
         // for this frame. AMI's four close-ups each contain one principal face.
-        let mut quadrant_regions: [Option<FaceRegionCandidate>; 4] =
-            std::array::from_fn(|_| None);
-
         for face in tracked {
             face_observations_total += 1;
             let area = face.rect.area();
@@ -1487,21 +1516,6 @@ fn face_tracking_crop_expression(
             // lips. The upper-face patch remains a control for head/camera motion.
             let mouth = face_region_signature(&frame, &face.rect, (0.30, 0.70), (0.56, 0.88), (10, 6));
             let control = face_region_signature(&frame, &face.rect, (0.20, 0.80), (0.22, 0.48), (8, 3));
-            let quadrant_index = CAMERA_QUADRANTS
-                .iter()
-                .position(|candidate| *candidate == quadrant)
-                .expect("camera quadrant must be registered");
-            let selected_region = &mut quadrant_regions[quadrant_index];
-            if selected_region
-                .as_ref()
-                .is_none_or(|candidate| area as f64 > candidate.area)
-            {
-                *selected_region = Some(FaceRegionCandidate {
-                    area: area as f64,
-                    mouth,
-                    control,
-                });
-            }
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
@@ -1515,34 +1529,22 @@ fn face_tracking_crop_expression(
             frame_faces.push(FrameFace {
                 id: face.id,
                 center: center.clamp(0.0, 1.0),
+                center_y: center_y.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
+                mouth,
+                control,
             });
         }
 
-        let mut quadrant_motion = [None; 4];
-        for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-            let Some(region) = quadrant_regions[quadrant_index].take() else {
-                continue;
-            };
-            let history = previous_quadrant_regions.entry(*quadrant).or_default();
-            let motion = timed_region_motion(history, timestamp, region.mouth, region.control);
-            if dialogue_active {
-                if let Some(motion) = motion {
-                    max_mouth_motion = max_mouth_motion.max(motion);
-                    if motion >= MIN_MOUTH_MOTION {
-                        eligible_motion_samples += 1;
-                    }
-                    quadrant_motion[quadrant_index] = Some(motion);
-                }
-            }
-        }
+        let quadrant_motion = [None; 4];
 
         if frame_faces.is_empty() {
             frames_without_faces += 1;
             frame_observations.push(FaceFrameObservation {
                 timestamp,
                 diarized_speaker: diarized_speaker.map(str::to_string),
+                dialogue_active,
                 faces: Vec::new(),
                 quadrant_motion,
                 fallback_center: 0.5,
@@ -1551,29 +1553,22 @@ fn face_tracking_crop_expression(
         }
         frames_with_faces += 1;
 
-        let largest_face = frame_faces
+        let largest_face_center = frame_faces
             .iter()
             .max_by(|left, right| {
                 left.area
                     .partial_cmp(&right.area)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-            .copied()
+            .map(|face| face.center)
             .expect("non-empty frame face list");
-        if dialogue_active
-            && quadrant_motion
-                .iter()
-                .flatten()
-                .any(|motion| *motion >= MIN_MOUTH_MOTION)
-        {
-            frames_with_motion_candidates += 1;
-        }
         frame_observations.push(FaceFrameObservation {
             timestamp,
             diarized_speaker: diarized_speaker.map(str::to_string),
+            dialogue_active,
             faces: frame_faces,
             quadrant_motion,
-            fallback_center: largest_face.center,
+            fallback_center: largest_face_center,
         });
     }
     // First select the persistent face track in each camera quadrant. Short-lived
@@ -1597,6 +1592,85 @@ fn face_tracking_crop_expression(
         min_primary_track_observations,
         MIN_PRIMARY_TRACK_PURITY,
     );
+
+    // Anchor each quadrant's mouth analysis to the most persistent face track.
+    // A large Haar false positive (for example, a whiteboard edge) must not
+    // replace the participant face merely because its rectangle has more area.
+    const MAX_PRIMARY_FACE_CENTER_DRIFT: f64 = 0.065;
+    let primary_face_anchors = CAMERA_QUADRANTS
+        .iter()
+        .filter_map(|quadrant| {
+            let track_id = *primary_face_tracks.get(quadrant)?;
+            let summary = track_summaries.get(&track_id)?;
+            let centers = summary.quadrant_centers.get(quadrant)?;
+            if centers.is_empty() {
+                return None;
+            }
+            let center_x = centers.iter().map(|point| point.0).sum::<f64>() / centers.len() as f64;
+            let center_y = centers.iter().map(|point| point.1).sum::<f64>() / centers.len() as f64;
+            Some((*quadrant, (track_id, (center_x, center_y))))
+        })
+        .collect::<HashMap<_, _>>();
+
+    let mut quadrant_motion_histories: HashMap<
+        &'static str,
+        std::collections::VecDeque<TimedFaceRegions>,
+    > = HashMap::new();
+    let mut primary_face_region_matches = [0usize; 4];
+    for observation in &mut frame_observations {
+        for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+            let Some((primary_track_id, anchor)) = primary_face_anchors.get(quadrant).copied() else {
+                continue;
+            };
+            let Some(face) = select_primary_quadrant_face(
+                &observation.faces,
+                quadrant,
+                primary_track_id,
+                anchor,
+                MAX_PRIMARY_FACE_CENTER_DRIFT,
+            ) else {
+                continue;
+            };
+            primary_face_region_matches[quadrant_index] += 1;
+            let history = quadrant_motion_histories.entry(*quadrant).or_default();
+            let motion = timed_region_motion(
+                history,
+                observation.timestamp,
+                face.mouth.clone(),
+                face.control.clone(),
+            );
+            if observation.dialogue_active {
+                if let Some(motion) = motion {
+                    max_mouth_motion = max_mouth_motion.max(motion);
+                    if motion >= MIN_MOUTH_MOTION {
+                        eligible_motion_samples += 1;
+                    }
+                    observation.quadrant_motion[quadrant_index] = Some(motion);
+                }
+            }
+        }
+        if observation.dialogue_active
+            && observation
+                .quadrant_motion
+                .iter()
+                .flatten()
+                .any(|motion| *motion >= MIN_MOUTH_MOTION)
+        {
+            frames_with_motion_candidates += 1;
+        }
+    }
+    for quadrant in CAMERA_QUADRANTS {
+        if let Some((track_id, (center_x, center_y))) = primary_face_anchors.get(quadrant) {
+            eprintln!(
+                "[speaker-framing] primary-face-anchor quadrant={} track_id={} center=({:.3},{:.3}) matched_frames={}",
+                quadrant,
+                track_id,
+                center_x,
+                center_y,
+                primary_face_region_matches[CAMERA_QUADRANTS.iter().position(|item| *item == quadrant).unwrap_or(0)]
+            );
+        }
+    }
     // Show whether camera-specific detections are fragmented across several
     // short-lived IDs. This is diagnostic only; it does not change which
     // tracks are selected or the speaker assignment.
@@ -1758,7 +1832,6 @@ fn face_tracking_crop_expression(
                             .faces
                             .iter()
                             .find(|face| face.id == *track_id && face.quadrant == *quadrant)
-                            .copied()
                     });
                 let quadrant_index = CAMERA_QUADRANTS
                     .iter()
