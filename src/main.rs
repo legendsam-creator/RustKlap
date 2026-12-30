@@ -2524,8 +2524,9 @@ mod caption_tests {
             mouth: vec![8; 60],
             control: vec![8; 24],
         };
+        let candidates = [closer_false_positive, primary];
         let selected = select_primary_quadrant_face(
-            &[closer_false_positive, primary],
+            &candidates,
             "bottom-left",
             7,
             (0.35, 0.89),
