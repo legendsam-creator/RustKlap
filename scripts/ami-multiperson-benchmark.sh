@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MEETING_ID="${AMI_MEETING_ID:-${MEETING_ID}}"
+MEETING_ID="${AMI_MEETING_ID:-ES2010a}"
 WORK="${ROOT}/dist/ami-multiperson-benchmark"
 BIN="${ROOT}/target/release/rustklap"
 BASE="https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/${MEETING_ID}"
@@ -40,6 +40,10 @@ for speaker in A B C D; do
   [[ -z "${CAMERA_SEEN[$camera]:-}" ]] || { echo "Duplicate camera assignment: $camera" >&2; exit 1; }
   CAMERA_SEEN[$camera]=1
 done
+if [[ ! "$MEETING_ID" =~ ^[A-Z]{2}[0-9]{4}[a-z]$ ]]; then
+  echo "Invalid AMI meeting ID: $MEETING_ID" >&2
+  exit 1
+fi
 export AMI_MEETING_ID="$MEETING_ID"
 export AMI_CAMERA_A="${CAMERA[A]}" AMI_CAMERA_B="${CAMERA[B]}" AMI_CAMERA_C="${CAMERA[C]}" AMI_CAMERA_D="${CAMERA[D]}"
 export AMI_PARTICIPANT_A="${PARTICIPANT[A]}" AMI_PARTICIPANT_B="${PARTICIPANT[B]}" AMI_PARTICIPANT_C="${PARTICIPANT[C]}" AMI_PARTICIPANT_D="${PARTICIPANT[D]}"
@@ -73,19 +77,19 @@ download() {
 for speaker in A B C D; do
   camera="${CAMERA[$speaker]}"
   if [[ -n "$CORPUS_DIR" ]]; then
-    cp $CORPUS_DIR/video/${MEETING_ID}.$camera.avi" $WORK/${MEETING_ID}.$camera.avi"
-    cp $CORPUS_DIR/segments/${MEETING_ID}.$speaker.segments.xml" $WORK/${MEETING_ID}.$speaker.segments.xml"
-    cp $CORPUS_DIR/words/${MEETING_ID}.$speaker.words.xml" $WORK/${MEETING_ID}.$speaker.words.xml"
+    cp "$CORPUS_DIR/video/${MEETING_ID}.$camera.avi" "$WORK/${MEETING_ID}.$camera.avi"
+    cp "$CORPUS_DIR/segments/${MEETING_ID}.$speaker.segments.xml" "$WORK/${MEETING_ID}.$speaker.segments.xml"
+    cp "$CORPUS_DIR/words/${MEETING_ID}.$speaker.words.xml" "$WORK/${MEETING_ID}.$speaker.words.xml"
   else
-    download "$BASE/video/${MEETING_ID}.$camera.avi" $WORK/${MEETING_ID}.$camera.avi"
-    download "$ANNOTATIONS/${MEETING_ID}.$speaker.segments.xml" $WORK/${MEETING_ID}.$speaker.segments.xml"
-    download "$WORD_ANNOTATIONS/${MEETING_ID}.$speaker.words.xml" $WORK/${MEETING_ID}.$speaker.words.xml"
+    download "$BASE/video/${MEETING_ID}.$camera.avi" "$WORK/${MEETING_ID}.$camera.avi"
+    download "$ANNOTATIONS/${MEETING_ID}.$speaker.segments.xml" "$WORK/${MEETING_ID}.$speaker.segments.xml"
+    download "$WORD_ANNOTATIONS/${MEETING_ID}.$speaker.words.xml" "$WORK/${MEETING_ID}.$speaker.words.xml"
   fi
 done
 if [[ -n "$CORPUS_DIR" ]]; then
-  cp $CORPUS_DIR/audio/${MEETING_ID}.Mix-Headset.wav" $WORK/${MEETING_ID}.Mix-Headset.wav"
+  cp "$CORPUS_DIR/audio/${MEETING_ID}.Mix-Headset.wav" "$WORK/${MEETING_ID}.Mix-Headset.wav"
 else
-  download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/${MEETING_ID}.Mix-Headset.wav" $WORK/${MEETING_ID}.Mix-Headset.wav"
+  download "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/HeadsetAudio/${MEETING_ID}.Mix-Headset.wav" "$WORK/${MEETING_ID}.Mix-Headset.wav"
 fi
 
 # AMI camera recordings can end at slightly different points. Validate the
@@ -253,7 +257,7 @@ for item in raw:
   window_reference.append({"start":round(left-window_start,3),"end":round(right-window_start,3),"speaker":item["speaker"]})
 window_coverage={speaker:sum(item["end"]-item["start"] for item in exclusive if item["speaker"]==speaker and item["start"]<window_end and item["end"]>window_start) for speaker in ["A","B","C","D"]}
 (root/"speakers-benchmark.json").write_text(json.dumps({"segments":window_reference},indent=2),encoding="utf-8")
-(root/"benchmark-window.srt").write_text(f"1\n{stamp(0)} --> {stamp(window_seconds)}\nFour participant camera association acceptance window for ${MEETING_ID}\n",encoding="utf-8")
+(root/"benchmark-window.srt").write_text(f"1\n{stamp(0)} --> {stamp(window_seconds)}\nFour participant camera association acceptance window for {meeting_id}\n",encoding="utf-8")
 (root/"benchmark-window.json").write_text(json.dumps({"start":window_start,"end":window_end,"seconds":window_seconds,"exclusive_speech_seconds":window_coverage,"word_counts":word_counts,"raw_word_intervals":len(raw),"exclusive_intervals":len(exclusive)},indent=2),encoding="utf-8")
 print(f"Word-timed shared window: {window_start:.0f}-{window_end:.0f}s; "+", ".join(f"{s}={window_coverage[s]:.2f}s" for s in ["A","B","C","D"])+f"; {len(window_reference)} raw intervals, {len(exclusive)} exclusive intervals.")
 
