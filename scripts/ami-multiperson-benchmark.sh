@@ -170,7 +170,7 @@ def stamp(t):
 # Select one shared interval containing sufficient exclusive speech from all
 # four participants. RustKlap must see every label in the same render so the
 # cross-speaker face/camera ownership state is exercised rather than reset.
-window_seconds=180.0
+window_seconds=300.0
 candidate_windows=[]
 for start in range(0, max(1, int(media_duration-window_seconds)+1)):
  coverage_window={
@@ -308,9 +308,9 @@ BENCHMARK_OUTPUT="$OUTPUT/shared"
 rm -rf "$BENCHMARK_OUTPUT"
 
 # Trim the synchronized mosaic/audio pair to the shared multi-speaker interval.
-# All reference timestamps and the clip now share one local 0..45s clock.
+# All reference timestamps and the clip now share one local 0..300s clock.
 ffmpeg -hide_banner -loglevel error -y -ss "$WINDOW_START" \
-  -i "$WORK/four-person-paired.mp4" -t 180 \
+  -i "$WORK/four-person-paired.mp4" -t 300 \
   -map 0:v:0 -map 0:a:0 -c:v libx264 -preset ultrafast -crf 28 \
   -pix_fmt yuv420p -c:a aac -b:a 128k -shortest "$BENCHMARK_INPUT"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$BENCHMARK_INPUT" | sort | tr '\\n' ' ')"
@@ -324,7 +324,7 @@ set +e
 RUSTKLAP_DIARIZATION_MODEL_DIR="$MODEL_DIR" "$BIN" "$BENCHMARK_INPUT" \
   --transcript "$WORK/benchmark-window.srt" \
   --diarization "$WORK/speakers-benchmark.json" --speaker-aware \
-  --count 1 --min-seconds 180 --max-seconds 180 \
+  --count 1 --min-seconds 300 --max-seconds 300 \
   --quality light --aspect-ratio 16:9 --out "$BENCHMARK_OUTPUT" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e

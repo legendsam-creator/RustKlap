@@ -629,25 +629,30 @@ fn camera_quadrant(center_x: f64, center_y: f64) -> &'static str {
     }
 }
 
+const MIN_MOUTH_MOTION: f64 = 2.8;
+const MIN_ACTIVE_MOTION_RATE_ADVANTAGE: f64 = 0.05;
+
 #[derive(Clone, Copy, Default)]
 struct SpeakerQuadrantEvidence {
     active_motion_sum: f64,
+    active_motion_hits: usize,
     active_frames: usize,
     inactive_motion_sum: f64,
+    inactive_motion_hits: usize,
     inactive_frames: usize,
 }
 
 fn speaker_quadrant_activity_score(evidence: &SpeakerQuadrantEvidence) -> Option<f64> {
-    if evidence.active_frames < 3 {
+    // A comparison needs both positive and negative reference intervals.
+    // Without an inactive baseline, a noisy face could look like a speaker.
+    if evidence.active_frames < 3 || evidence.inactive_frames < 3 {
         return None;
     }
-    let active_mean = evidence.active_motion_sum / evidence.active_frames as f64;
-    let inactive_mean = if evidence.inactive_frames >= 3 {
-        evidence.inactive_motion_sum / evidence.inactive_frames as f64
-    } else {
-        0.0
-    };
-    let score = active_mean - inactive_mean;
+    let active_rate =
+        evidence.active_motion_hits as f64 / evidence.active_frames as f64;
+    let inactive_rate =
+        evidence.inactive_motion_hits as f64 / evidence.inactive_frames as f64;
+    let score = active_rate - inactive_rate;
     score.is_finite().then_some(score)
 }
 
@@ -722,7 +727,10 @@ fn assign_speaker_camera_quadrants(
         for quadrant_index in 0..4 {
             let bit = 1_u8 << quadrant_index;
             let score = scores[speaker_index][quadrant_index];
-            if used & bit != 0 || !score.is_finite() || score <= 0.05 {
+            if used & bit != 0
+                || !score.is_finite()
+                || score <= MIN_ACTIVE_MOTION_RATE_ADVANTAGE
+            {
                 continue;
             }
             current.push(Some(quadrant_index));
@@ -776,9 +784,15 @@ fn accumulate_speaker_quadrant_evidence(
             if speaker == active_speaker {
                 stats.active_motion_sum += motion;
                 stats.active_frames += 1;
+                if motion >= MIN_MOUTH_MOTION {
+                    stats.active_motion_hits += 1;
+                }
             } else {
                 stats.inactive_motion_sum += motion;
                 stats.inactive_frames += 1;
+                if motion >= MIN_MOUTH_MOTION {
+                    stats.inactive_motion_hits += 1;
+                }
             }
         }
     }
@@ -1389,7 +1403,6 @@ fn face_tracking_crop_expression(
     // compare signatures separated by approximately 0.5 seconds, preserving
     // the established motion scale and confidence threshold.
     const SAMPLE_INTERVAL: f64 = 0.25;
-    const MIN_MOUTH_MOTION: f64 = 2.8;
     let frame_dir = output.join(format!(".rustklap-face-scan-{index:02}"));
     if frame_dir.exists() {
         fs::remove_dir_all(&frame_dir)?;
@@ -1838,9 +1851,26 @@ fn face_tracking_crop_expression(
                 };
                 let score = speaker_quadrant_activity_score(stats)
                     .unwrap_or(f64::NEG_INFINITY);
+                let active_rate = if stats.active_frames > 0 {
+                    stats.active_motion_hits as f64 / stats.active_frames as f64
+                } else {
+                    0.0
+                };
+                let inactive_rate = if stats.inactive_frames > 0 {
+                    stats.inactive_motion_hits as f64 / stats.inactive_frames as f64
+                } else {
+                    0.0
+                };
                 format!(
-                    "{}={:.3}(active_samples={},inactive_samples={})",
-                    quadrant, score, stats.active_frames, stats.inactive_frames
+                    "{}={:.3}(active_hits={}/{},inactive_hits={}/{},active_rate={:.3},inactive_rate={:.3})",
+                    quadrant,
+                    score,
+                    stats.active_motion_hits,
+                    stats.active_frames,
+                    stats.inactive_motion_hits,
+                    stats.inactive_frames,
+                    active_rate,
+                    inactive_rate
                 )
             })
             .collect::<Vec<_>>()
@@ -2684,9 +2714,11 @@ mod caption_tests {
         let a_top_left = evidence["A"]["top-left"];
         assert_eq!(a_top_left.active_motion_sum, 4.0);
         assert_eq!(a_top_left.active_frames, 1);
+        assert_eq!(a_top_left.active_motion_hits, 1);
         let b_top_left = evidence["B"]["top-left"];
         assert_eq!(b_top_left.inactive_motion_sum, 4.0);
         assert_eq!(b_top_left.inactive_frames, 1);
+        assert_eq!(b_top_left.inactive_motion_hits, 1);
         assert!(!evidence["A"].contains_key("top-right"));
         assert!(!evidence["A"].contains_key("bottom-right"));
 
@@ -2701,24 +2733,51 @@ mod caption_tests {
         assert_eq!(a_top_right.inactive_frames, 1);
         assert_eq!(b_top_right.active_frames, 1);
         assert_eq!(b_top_right.active_motion_sum, 3.0);
+        assert_eq!(b_top_right.active_motion_hits, 1);
+    }
+
+    #[test]
+    fn speaker_quadrant_activity_score_uses_motion_hit_rates() {
+        let evidence = SpeakerQuadrantEvidence {
+            active_motion_sum: 120.0,
+            active_motion_hits: 6,
+            active_frames: 12,
+            inactive_motion_sum: 12.0,
+            inactive_motion_hits: 2,
+            inactive_frames: 12,
+        };
+        // (6/12) - (2/12) = 1/3. Raw pixel magnitude is diagnostic only.
+        let score = speaker_quadrant_activity_score(&evidence).unwrap();
+        assert!((score - (1.0 / 3.0)).abs() < 1e-9);
+
+        let without_inactive_baseline = SpeakerQuadrantEvidence {
+            active_motion_hits: 6,
+            active_frames: 12,
+            ..SpeakerQuadrantEvidence::default()
+        };
+        assert!(speaker_quadrant_activity_score(&without_inactive_baseline).is_none());
     }
 
     #[test]
     fn global_camera_assignment_resolves_a_greedy_quadrant_collision() {
-        let evidence_for = |active: f64, inactive: f64| SpeakerQuadrantEvidence {
-            active_motion_sum: active * 12.0,
-            active_frames: 12,
-            inactive_motion_sum: inactive * 12.0,
-            inactive_frames: 12,
+        let evidence_for = |active_rate: f64, inactive_rate: f64| {
+            SpeakerQuadrantEvidence {
+                active_motion_sum: active_rate * 12.0,
+                active_motion_hits: (active_rate * 12.0).round() as usize,
+                active_frames: 12,
+                inactive_motion_sum: inactive_rate * 12.0,
+                inactive_motion_hits: (inactive_rate * 12.0).round() as usize,
+                inactive_frames: 12,
+            }
         };
         let mut evidence = HashMap::new();
         evidence.insert(
             "A".to_string(),
             [
-                ("top-left", evidence_for(1.0, 1.0)),
-                ("top-right", evidence_for(1.0, 1.0)),
-                ("bottom-left", evidence_for(1.0, 1.0)),
-                ("bottom-right", evidence_for(9.0, 1.0)),
+                ("top-left", evidence_for(0.10, 0.10)),
+                ("top-right", evidence_for(0.10, 0.10)),
+                ("bottom-left", evidence_for(0.10, 0.10)),
+                ("bottom-right", evidence_for(0.90, 0.10)),
             ]
             .into_iter()
             .collect(),
@@ -2726,10 +2785,10 @@ mod caption_tests {
         evidence.insert(
             "B".to_string(),
             [
-                ("top-left", evidence_for(1.0, 1.0)),
-                ("top-right", evidence_for(8.0, 1.0)),
-                ("bottom-left", evidence_for(1.0, 1.0)),
-                ("bottom-right", evidence_for(1.0, 1.0)),
+                ("top-left", evidence_for(0.10, 0.10)),
+                ("top-right", evidence_for(0.80, 0.10)),
+                ("bottom-left", evidence_for(0.10, 0.10)),
+                ("bottom-right", evidence_for(0.10, 0.10)),
             ]
             .into_iter()
             .collect(),
@@ -2740,10 +2799,10 @@ mod caption_tests {
         evidence.insert(
             "C".to_string(),
             [
-                ("top-left", evidence_for(9.0, 1.0)),
-                ("top-right", evidence_for(1.0, 1.0)),
-                ("bottom-left", evidence_for(8.0, 1.0)),
-                ("bottom-right", evidence_for(1.0, 1.0)),
+                ("top-left", evidence_for(0.90, 0.10)),
+                ("top-right", evidence_for(0.10, 0.10)),
+                ("bottom-left", evidence_for(0.80, 0.10)),
+                ("bottom-right", evidence_for(0.10, 0.10)),
             ]
             .into_iter()
             .collect(),
@@ -2751,10 +2810,10 @@ mod caption_tests {
         evidence.insert(
             "D".to_string(),
             [
-                ("top-left", evidence_for(12.0, 1.0)),
-                ("top-right", evidence_for(1.0, 1.0)),
-                ("bottom-left", evidence_for(1.0, 1.0)),
-                ("bottom-right", evidence_for(1.0, 1.0)),
+                ("top-left", evidence_for(0.95, 0.10)),
+                ("top-right", evidence_for(0.10, 0.10)),
+                ("bottom-left", evidence_for(0.10, 0.10)),
+                ("bottom-right", evidence_for(0.10, 0.10)),
             ]
             .into_iter()
             .collect(),
@@ -2842,29 +2901,33 @@ mod caption_tests {
 
     #[test]
     fn global_camera_assignment_leaves_a_weak_speaker_unassigned() {
-        let evidence_for = |active: f64, inactive: f64| SpeakerQuadrantEvidence {
-            active_motion_sum: active * 12.0,
-            active_frames: 12,
-            inactive_motion_sum: inactive * 12.0,
-            inactive_frames: 12,
+        let evidence_for = |active_rate: f64, inactive_rate: f64| {
+            SpeakerQuadrantEvidence {
+                active_motion_sum: active_rate * 12.0,
+                active_motion_hits: (active_rate * 12.0).round() as usize,
+                active_frames: 12,
+                inactive_motion_sum: inactive_rate * 12.0,
+                inactive_motion_hits: (inactive_rate * 12.0).round() as usize,
+                inactive_frames: 12,
+            }
         };
         let mut evidence = HashMap::new();
         evidence.insert(
             "weak".to_string(),
             [
-                ("top-left", evidence_for(1.0, 3.0)),
-                ("top-right", evidence_for(1.0, 2.0)),
-                ("bottom-left", evidence_for(0.5, 2.0)),
-                ("bottom-right", evidence_for(0.5, 2.0)),
+                ("top-left", evidence_for(0.10, 0.30)),
+                ("top-right", evidence_for(0.10, 0.20)),
+                ("bottom-left", evidence_for(0.05, 0.20)),
+                ("bottom-right", evidence_for(0.05, 0.20)),
             ].into_iter().collect(),
         );
         evidence.insert(
             "speaker_b".to_string(),
             [
-                ("top-left", evidence_for(1.0, 1.0)),
-                ("top-right", evidence_for(7.0, 1.0)),
-                ("bottom-left", evidence_for(1.0, 1.0)),
-                ("bottom-right", evidence_for(1.0, 1.0)),
+                ("top-left", evidence_for(0.10, 0.10)),
+                ("top-right", evidence_for(0.85, 0.10)),
+                ("bottom-left", evidence_for(0.10, 0.10)),
+                ("bottom-right", evidence_for(0.10, 0.10)),
             ].into_iter().collect(),
         );
 
@@ -2883,8 +2946,10 @@ mod caption_tests {
                     "top-left",
                     SpeakerQuadrantEvidence {
                         active_motion_sum: 12.0,
+                        active_motion_hits: 2,
                         active_frames: 2,
                         inactive_motion_sum: 0.0,
+                        inactive_motion_hits: 0,
                         inactive_frames: 10,
                     },
                 ),
@@ -2892,8 +2957,10 @@ mod caption_tests {
                     "top-right",
                     SpeakerQuadrantEvidence {
                         active_motion_sum: 0.0,
+                        active_motion_hits: 0,
                         active_frames: 2,
                         inactive_motion_sum: 0.0,
+                        inactive_motion_hits: 0,
                         inactive_frames: 10,
                     },
                 ),
