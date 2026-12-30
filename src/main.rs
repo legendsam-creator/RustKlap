@@ -2499,24 +2499,24 @@ mod caption_tests {
     #[test]
     fn primary_face_track_selection_weights_persistence_by_face_area() {
         let mut tracks = HashMap::new();
-        let mut small_frequent = FaceTrackSummary::default();
-        small_frequent.observations = (0..357)
-            .map(|index| (index as f64 * 0.25, 0.35))
-            .collect();
-        small_frequent.quadrant_observations.insert("bottom-left", 357);
-        small_frequent
-            .quadrant_area
-            .insert("bottom-left", 357.0 * 2_360.8);
+        let small_frequent = FaceTrackSummary {
+            observations: (0..357)
+                .map(|index| (index as f64 * 0.25, 0.35))
+                .collect(),
+            quadrant_observations: [("bottom-left", 357)].into_iter().collect(),
+            quadrant_area: [("bottom-left", 357.0 * 2_360.8)].into_iter().collect(),
+            ..FaceTrackSummary::default()
+        };
         tracks.insert(1, small_frequent);
 
-        let mut larger_persistent = FaceTrackSummary::default();
-        larger_persistent.observations = (0..212)
-            .map(|index| (index as f64 * 0.25, 0.33))
-            .collect();
-        larger_persistent.quadrant_observations.insert("bottom-left", 212);
-        larger_persistent
-            .quadrant_area
-            .insert("bottom-left", 212.0 * 4_518.4);
+        let larger_persistent = FaceTrackSummary {
+            observations: (0..212)
+                .map(|index| (index as f64 * 0.25, 0.33))
+                .collect(),
+            quadrant_observations: [("bottom-left", 212)].into_iter().collect(),
+            quadrant_area: [("bottom-left", 212.0 * 4_518.4)].into_iter().collect(),
+            ..FaceTrackSummary::default()
+        };
         tracks.insert(40, larger_persistent);
 
         let selected = select_primary_face_tracks(&tracks, 20, 0.80);
