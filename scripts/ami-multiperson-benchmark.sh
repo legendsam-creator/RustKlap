@@ -222,15 +222,15 @@ for item in raw:
   window_reference.append({"start":round(left-window_start,3),"end":round(right-window_start,3),"speaker":item["speaker"]})
 window_coverage={speaker:sum(item["end"]-item["start"] for item in exclusive if item["speaker"]==speaker and item["start"]<window_end and item["end"]>window_start) for speaker in ["A","B","C","D"]}
 (root/"speakers-benchmark.json").write_text(json.dumps({"segments":window_reference},indent=2),encoding="utf-8")
-(root/"benchmark-window.srt").write_text(f"1\\n{stamp(0)} --> {stamp(window_seconds)}\\nFour participant camera association acceptance window\\n",encoding="utf-8")
+(root/"benchmark-window.srt").write_text(f"1\n{stamp(0)} --> {stamp(window_seconds)}\nFour participant camera association acceptance window\n",encoding="utf-8")
 (root/"benchmark-window.json").write_text(json.dumps({"start":window_start,"end":window_end,"seconds":window_seconds,"exclusive_speech_seconds":window_coverage,"word_counts":word_counts,"raw_word_intervals":len(raw),"exclusive_intervals":len(exclusive)},indent=2),encoding="utf-8")
 print(f"Word-timed shared window: {window_start:.0f}-{window_end:.0f}s; "+", ".join(f"{s}={window_coverage[s]:.2f}s" for s in ["A","B","C","D"])+f"; {len(window_reference)} raw intervals, {len(exclusive)} exclusive intervals.")
 
 for speaker in ["A","B","C","D"]:
  turns=[item for item in exclusive if item["speaker"]==speaker]
  (root/f"speakers-{speaker}.json").write_text(json.dumps({"segments":turns},indent=2),encoding="utf-8")
- blocks=[f"{i}\\n{stamp(item['start'])} --> {stamp(item['end'])}\\nSpeech {speaker}\\n" for i,item in enumerate(turns,1)]
- (root/f"speech-activity-{speaker}.srt").write_text("\\n".join(blocks),encoding="utf-8")
+ blocks=[f"{i}\n{stamp(item['start'])} --> {stamp(item['end'])}\nSpeech {speaker}\n" for i,item in enumerate(turns,1)]
+ (root/f"speech-activity-{speaker}.srt").write_text("\n".join(blocks),encoding="utf-8")
  print(f"Participant {speaker}: {len(turns)} exclusive word-timed intervals, {coverage[speaker]:.2f}s full-meeting activity.")
 print(f"Prepared {len(exclusive)} exclusive intervals from {sum(word_counts.values())} accepted word timings.")
 PY
