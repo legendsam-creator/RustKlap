@@ -631,6 +631,9 @@ fn camera_quadrant(center_x: f64, center_y: f64) -> &'static str {
 
 const MIN_MOUTH_MOTION: f64 = 2.8;
 const MIN_ACTIVE_MOTION_RATE_ADVANTAGE: f64 = 0.05;
+const MOUTH_DARK_PIXEL_THRESHOLD: u8 = 70;
+const MIN_MOUTH_DARK_CHANGE: f64 = 0.015;
+const MIN_APERTURE_RATE_ADVANTAGE: f64 = 0.10;
 
 #[derive(Clone, Copy, Default)]
 struct SpeakerQuadrantEvidence {
@@ -640,20 +643,48 @@ struct SpeakerQuadrantEvidence {
     inactive_motion_sum: f64,
     inactive_motion_hits: usize,
     inactive_frames: usize,
+    active_aperture_hits: usize,
+    active_aperture_frames: usize,
+    inactive_aperture_hits: usize,
+    inactive_aperture_frames: usize,
 }
 
 fn speaker_quadrant_activity_score(evidence: &SpeakerQuadrantEvidence) -> Option<f64> {
-    // A comparison needs both positive and negative reference intervals.
-    // Without an inactive baseline, a noisy face could look like a speaker.
     if evidence.active_frames < 3 || evidence.inactive_frames < 3 {
         return None;
     }
-    let active_rate =
-        evidence.active_motion_hits as f64 / evidence.active_frames as f64;
-    let inactive_rate =
-        evidence.inactive_motion_hits as f64 / evidence.inactive_frames as f64;
+    let active_rate = evidence.active_motion_hits as f64 / evidence.active_frames as f64;
+    let inactive_rate = evidence.inactive_motion_hits as f64 / evidence.inactive_frames as f64;
     let score = active_rate - inactive_rate;
     score.is_finite().then_some(score)
+}
+
+fn speaker_quadrant_aperture_score(evidence: &SpeakerQuadrantEvidence) -> Option<f64> {
+    if evidence.active_aperture_frames < 3 || evidence.inactive_aperture_frames < 3 {
+        return None;
+    }
+    let active_rate = evidence.active_aperture_hits as f64 / evidence.active_aperture_frames as f64;
+    let inactive_rate = evidence.inactive_aperture_hits as f64 / evidence.inactive_aperture_frames as f64;
+    let score = active_rate - inactive_rate;
+    score.is_finite().then_some(score)
+}
+
+fn speaker_quadrant_candidate_scores(
+    quadrants: &std::collections::HashMap<&'static str, SpeakerQuadrantEvidence>,
+) -> ([f64; 4], f64, bool) {
+    let mut lip = [f64::NEG_INFINITY; 4];
+    let mut aperture = [f64::NEG_INFINITY; 4];
+    for (i, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+        if let Some(stats) = quadrants.get(quadrant) {
+            lip[i] = speaker_quadrant_activity_score(stats).unwrap_or(f64::NEG_INFINITY);
+            aperture[i] = speaker_quadrant_aperture_score(stats).unwrap_or(f64::NEG_INFINITY);
+        }
+    }
+    if lip.iter().any(|score| *score > MIN_ACTIVE_MOTION_RATE_ADVANTAGE) {
+        (lip, MIN_ACTIVE_MOTION_RATE_ADVANTAGE, false)
+    } else {
+        (aperture, MIN_APERTURE_RATE_ADVANTAGE, true)
+    }
 }
 
 // Infer all speaker-to-camera assignments together. A greedy lock can let an
@@ -669,9 +700,9 @@ fn assign_speaker_camera_quadrants(
     let mut speakers = evidence
         .iter()
         .filter(|(_, quadrants)| {
-            quadrants
-                .values()
-                .any(|stats| stats.active_frames >= 3)
+            quadrants.values().any(|stats| {
+                stats.active_frames >= 3 || stats.active_aperture_frames >= 3
+            })
         })
         .map(|(speaker, _)| speaker.clone())
         .collect::<Vec<_>>();
@@ -694,20 +725,18 @@ fn assign_speaker_camera_quadrants(
     speakers.sort();
 
     let mut scores = vec![[f64::NEG_INFINITY; 4]; speakers.len()];
+    let mut minimum_scores = vec![MIN_ACTIVE_MOTION_RATE_ADVANTAGE; speakers.len()];
     for (speaker_index, speaker) in speakers.iter().enumerate() {
         if let Some(quadrants) = evidence.get(speaker) {
-            for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-                if let Some(stats) = quadrants.get(quadrant) {
-                    if let Some(score) = speaker_quadrant_activity_score(stats) {
-                        scores[speaker_index][quadrant_index] = score;
-                    }
-                }
-            }
+            let (values, threshold, _) = speaker_quadrant_candidate_scores(quadrants);
+            scores[speaker_index] = values;
+            minimum_scores[speaker_index] = threshold;
         }
     }
 
     fn search(
         scores: &[[f64; 4]],
+        minimum_scores: &[f64],
         speaker_index: usize,
         used: u8,
         total: f64,
@@ -727,25 +756,22 @@ fn assign_speaker_camera_quadrants(
         for quadrant_index in 0..4 {
             let bit = 1_u8 << quadrant_index;
             let score = scores[speaker_index][quadrant_index];
-            if used & bit != 0
-                || !score.is_finite()
-                || score <= MIN_ACTIVE_MOTION_RATE_ADVANTAGE
-            {
+            if used & bit != 0 || !score.is_finite() || score <= minimum_scores[speaker_index] {
                 continue;
             }
             current.push(Some(quadrant_index));
-            search(scores, speaker_index + 1, used | bit, total + score, current, best);
+            search(scores, minimum_scores, speaker_index + 1, used | bit, total + score, current, best);
             current.pop();
         }
 
         // Explicitly consider "no confident camera assignment" for this label.
         current.push(None);
-        search(scores, speaker_index + 1, used, total, current, best);
+        search(scores, minimum_scores, speaker_index + 1, used, total, current, best);
         current.pop();
     }
 
     let mut best = None;
-    search(&scores, 0, 0, 0.0, &mut Vec::new(), &mut best);
+    search(&scores, &minimum_scores, 0, 0.0, &mut Vec::new(), &mut best);
     let Some((_, assignment)) = best else {
         return std::collections::HashMap::new();
     };
@@ -795,6 +821,33 @@ fn accumulate_speaker_quadrant_evidence(
                 if motion >= MIN_MOUTH_MOTION {
                     stats.inactive_motion_hits += 1;
                 }
+            }
+        }
+    }
+}
+
+fn accumulate_speaker_quadrant_aperture_evidence(
+    evidence: &mut std::collections::HashMap<
+        String,
+        std::collections::HashMap<&'static str, SpeakerQuadrantEvidence>,
+    >,
+    speakers: &[String],
+    active_speaker: Option<&str>,
+    reference_inactive: bool,
+    changes: [Option<f64>; 4],
+) {
+    if active_speaker.is_none() && !reference_inactive { return; }
+    for speaker in speakers {
+        let per_quadrant = evidence.entry(speaker.clone()).or_default();
+        for (index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
+            let Some(change) = changes[index] else { continue; };
+            let stats = per_quadrant.entry(quadrant).or_default();
+            if active_speaker == Some(speaker.as_str()) {
+                stats.active_aperture_frames += 1;
+                if change >= MIN_MOUTH_DARK_CHANGE { stats.active_aperture_hits += 1; }
+            } else {
+                stats.inactive_aperture_frames += 1;
+                if change >= MIN_MOUTH_DARK_CHANGE { stats.inactive_aperture_hits += 1; }
             }
         }
     }
@@ -1162,6 +1215,27 @@ fn face_region_signature(
 }
 
 #[cfg(feature = "face-tracking")]
+fn face_region_dark_fraction(
+    frame: &rsface::image::GrayImage,
+    face: &rsface::face::Detection,
+) -> f64 {
+    let x0 = (face.x as f64 + face.w as f64 * 0.26).floor().max(0.0) as usize;
+    let x1 = (face.x as f64 + face.w as f64 * 0.74).ceil().min(frame.width() as f64) as usize;
+    let y0 = (face.y as f64 + face.h as f64 * 0.64).floor().max(0.0) as usize;
+    let y1 = (face.y as f64 + face.h as f64 * 0.90).ceil().min(frame.height() as f64) as usize;
+    if x1 <= x0 || y1 <= y0 { return 0.0; }
+    let mut dark = 0usize;
+    let mut total = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            total += 1;
+            if frame[(x, y)] < MOUTH_DARK_PIXEL_THRESHOLD { dark += 1; }
+        }
+    }
+    if total == 0 { 0.0 } else { dark as f64 / total as f64 }
+}
+
+#[cfg(feature = "face-tracking")]
 fn average_pixel_difference(previous: &[u8], current: &[u8]) -> f64 {
     if previous.is_empty() || previous.len() != current.len() {
         return 0.0;
@@ -1194,6 +1268,7 @@ struct TimedFaceRegions {
     timestamp: f64,
     mouth: Vec<u8>,
     control: Vec<u8>,
+    mouth_dark_fraction: f64,
 }
 
 #[cfg(feature = "face-tracking")]
@@ -1271,7 +1346,8 @@ fn timed_region_motion(
     timestamp: f64,
     mouth: Vec<u8>,
     control: Vec<u8>,
-) -> Option<f64> {
+    mouth_dark_fraction: f64,
+) -> Option<(f64, f64)> {
     const MIN_REFERENCE_GAP: f64 = 0.25;
     const MAX_REFERENCE_GAP: f64 = 0.375;
     let motion = history
@@ -1281,13 +1357,15 @@ fn timed_region_motion(
             let gap = timestamp - previous.timestamp;
             (MIN_REFERENCE_GAP..=MAX_REFERENCE_GAP).contains(&gap)
         })
-        .map(|previous| {
-            lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
-        });
+        .map(|previous| (
+            lip_motion_score(&previous.mouth, &mouth, &previous.control, &control),
+            (previous.mouth_dark_fraction - mouth_dark_fraction).abs(),
+        ));
     history.push_back(TimedFaceRegions {
         timestamp,
         mouth,
         control,
+        mouth_dark_fraction,
     });
     while history
         .front()
@@ -1432,9 +1510,11 @@ fn face_tracking_crop_expression(
         // separately marked as non-inactive and are ignored.
         reference_inactive: bool,
         faces: Vec<FrameFace>,
+        face_mouth_dark_fractions: HashMap<u32, f64>,
         // Mouth-motion evidence is tied to the persistent face selected for
         // each camera quadrant, not to whichever detector rectangle is largest.
         quadrant_motion: [Option<f64>; 4],
+        quadrant_aperture_change: [Option<f64>; 4],
         fallback_center: f64,
     }
 
@@ -1576,6 +1656,7 @@ fn face_tracking_crop_expression(
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
         let mut frame_faces = Vec::new();
+        let mut face_mouth_dark_fractions = HashMap::new();
         // Retain each valid face candidate and its mouth/control signatures.
         // The persistent participant face is selected after the full scan so
         // larger non-face Haar detections cannot take over a camera quadrant.
@@ -1595,6 +1676,7 @@ fn face_tracking_crop_expression(
             // lips. The upper-face patch remains a control for head/camera motion.
             let mouth = face_region_signature(&frame, &face.rect, (0.30, 0.70), (0.56, 0.88), (10, 6));
             let control = face_region_signature(&frame, &face.rect, (0.20, 0.80), (0.22, 0.48), (8, 3));
+            face_mouth_dark_fractions.insert(face.id, face_region_dark_fraction(&frame, &face.rect));
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
             summary.observations.push((timestamp, center.clamp(0.0, 1.0)));
@@ -1626,7 +1708,9 @@ fn face_tracking_crop_expression(
                 dialogue_active,
                 reference_inactive,
                 faces: Vec::new(),
+                face_mouth_dark_fractions,
                 quadrant_motion,
+                quadrant_aperture_change: [None; 4],
                 fallback_center: 0.5,
             });
             continue;
@@ -1648,7 +1732,9 @@ fn face_tracking_crop_expression(
             dialogue_active,
             reference_inactive,
             faces: frame_faces,
+            face_mouth_dark_fractions,
             quadrant_motion,
+            quadrant_aperture_change: [None; 4],
             fallback_center: largest_face_center,
         });
     }
@@ -1700,6 +1786,7 @@ fn face_tracking_crop_expression(
     let mut primary_face_region_matches = [0usize; 4];
     let mut fallback_face_region_matches = [0usize; 4];
     for observation in &mut frame_observations {
+        observation.quadrant_aperture_change = [None; 4];
         for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
             let face = if let Some((primary_track_id, anchor)) =
                 primary_face_anchors.get(quadrant).copied()
@@ -1730,20 +1817,17 @@ fn face_tracking_crop_expression(
                 face
             };
             let history = quadrant_motion_histories.entry(*quadrant).or_default();
+            let dark_fraction = observation.face_mouth_dark_fractions.get(&face.id).copied().unwrap_or(0.0);
             let motion = timed_region_motion(
-                history,
-                observation.timestamp,
-                face.mouth.clone(),
-                face.control.clone(),
+                history, observation.timestamp, face.mouth.clone(), face.control.clone(), dark_fraction,
             );
-            if let Some(motion) = motion {
-                max_mouth_motion = max_mouth_motion.max(motion);
-                if observation.dialogue_active && motion >= MIN_MOUTH_MOTION {
+            if let Some((lip_motion, aperture_change)) = motion {
+                max_mouth_motion = max_mouth_motion.max(lip_motion);
+                if observation.dialogue_active && lip_motion >= MIN_MOUTH_MOTION {
                     eligible_motion_samples += 1;
                 }
-                // Keep measured motion in reference-inactive intervals too;
-                // the evidence accumulator rejects ambiguous overlap intervals.
-                observation.quadrant_motion[quadrant_index] = Some(motion);
+                observation.quadrant_motion[quadrant_index] = Some(lip_motion);
+                observation.quadrant_aperture_change[quadrant_index] = Some(aperture_change);
             }
         }
         if observation.dialogue_active
@@ -1881,6 +1965,11 @@ fn face_tracking_crop_expression(
             observation.reference_inactive,
             observation.quadrant_motion,
         );
+        accumulate_speaker_quadrant_aperture_evidence(
+            &mut speaker_quadrant_evidence, &speaker_labels,
+            observation.diarized_speaker.as_deref(), observation.reference_inactive,
+            observation.quadrant_aperture_change,
+        );
     }
 
     let speaker_quadrants = assign_speaker_camera_quadrants(&speaker_quadrant_evidence);
@@ -1918,19 +2007,34 @@ fn face_tracking_crop_expression(
             })
             .collect::<Vec<_>>()
             .join(",");
+        let (candidate_scores, _, uses_aperture) = per_quadrant
+            .map(speaker_quadrant_candidate_scores)
+            .unwrap_or(([f64::NEG_INFINITY; 4], MIN_ACTIVE_MOTION_RATE_ADVANTAGE, false));
+        let aperture_diagnostic_scores = CAMERA_QUADRANTS.iter().map(|quadrant| {
+            let Some(stats) = per_quadrant.and_then(|values| values.get(quadrant)) else {
+                return format!("{}=unobserved", quadrant);
+            };
+            let score = speaker_quadrant_aperture_score(stats).unwrap_or(f64::NEG_INFINITY);
+            let active = if stats.active_aperture_frames > 0 {
+                stats.active_aperture_hits as f64 / stats.active_aperture_frames as f64
+            } else { 0.0 };
+            let inactive = if stats.inactive_aperture_frames > 0 {
+                stats.inactive_aperture_hits as f64 / stats.inactive_aperture_frames as f64
+            } else { 0.0 };
+            format!("{}={:.3}(active={:.3},inactive={:.3})", quadrant, score, active, inactive)
+        }).collect::<Vec<_>>().join(",");
+        let feature = if uses_aperture { "mouth-aperture-fallback" } else { "lip-motion" };
         if let Some(quadrant) = speaker_quadrants.get(speaker) {
-            let score = per_quadrant
-                .and_then(|values| values.get(quadrant))
-                .and_then(speaker_quadrant_activity_score)
-                .unwrap_or(0.0);
+            let index = CAMERA_QUADRANTS.iter().position(|candidate| candidate == quadrant)
+                .expect("assigned quadrant must be registered");
             eprintln!(
-                "[speaker-framing] camera-assignment speaker={} quadrant={} score={:.3} candidates={}",
-                speaker, quadrant, score, diagnostic_scores
+                "[speaker-framing] camera-assignment speaker={} quadrant={} score={:.3} feature={} candidates={} aperture_candidates={}",
+                speaker, quadrant, candidate_scores[index], feature, diagnostic_scores, aperture_diagnostic_scores
             );
         } else {
             eprintln!(
-                "[speaker-framing] camera-assignment speaker={} quadrant=inconclusive candidates={}",
-                speaker, diagnostic_scores
+                "[speaker-framing] camera-assignment speaker={} quadrant=inconclusive feature={} candidates={} aperture_candidates={}",
+                speaker, feature, diagnostic_scores, aperture_diagnostic_scores
             );
         }
     }
@@ -2552,11 +2656,11 @@ mod caption_tests {
         // next sample is 0.25 seconds from the original and can be compared
         // even when observations came from different tracker IDs.
         assert_eq!(
-            timed_region_motion(&mut history, 0.0, vec![20; 24], vec![20; 12]),
+            timed_region_motion(&mut history, 0.0, vec![20; 24], vec![20; 12], 0.0),
             None
         );
         assert_eq!(
-            timed_region_motion(&mut history, 0.125, vec![24; 24], vec![20; 12]),
+            timed_region_motion(&mut history, 0.125, vec![24; 24], vec![20; 12], 0.0),
             None
         );
         let motion = timed_region_motion(
@@ -2564,8 +2668,9 @@ mod caption_tests {
             0.25,
             vec![80; 24],
             vec![20; 12],
+            0.02,
         );
-        assert!(motion.is_some_and(|value| value > 2.8));
+        assert!(motion.is_some_and(|value| value.0 > 2.8 && value.1 > 0.0));
     }
 
     #[cfg(feature = "face-tracking")]
@@ -2863,6 +2968,7 @@ mod caption_tests {
             inactive_motion_sum: 12.0,
             inactive_motion_hits: 2,
             inactive_frames: 12,
+            ..SpeakerQuadrantEvidence::default()
         };
         // (6/12) - (2/12) = 1/3. Raw pixel magnitude is diagnostic only.
         let score = speaker_quadrant_activity_score(&evidence).unwrap();
@@ -2877,6 +2983,74 @@ mod caption_tests {
     }
 
     #[test]
+    fn aperture_score_requires_both_speech_and_silence_samples() {
+        let stats = SpeakerQuadrantEvidence {
+            active_aperture_hits: 6, active_aperture_frames: 8,
+            inactive_aperture_hits: 1, inactive_aperture_frames: 8,
+            ..SpeakerQuadrantEvidence::default()
+        };
+        assert!((speaker_quadrant_aperture_score(&stats).unwrap() - 0.625).abs() < 1e-9);
+        let no_silence = SpeakerQuadrantEvidence {
+            active_aperture_hits: 6, active_aperture_frames: 8,
+            ..SpeakerQuadrantEvidence::default()
+        };
+        assert!(speaker_quadrant_aperture_score(&no_silence).is_none());
+    }
+
+    #[test]
+    fn overlapping_speech_does_not_supply_aperture_baseline() {
+        let speakers = vec!["A".to_string(), "B".to_string()];
+        let mut evidence = HashMap::new();
+        accumulate_speaker_quadrant_aperture_evidence(
+            &mut evidence, &speakers, None, false,
+            [Some(0.02), Some(0.02), Some(0.02), Some(0.02)],
+        );
+        assert!(evidence.is_empty());
+    }
+
+    #[test]
+    fn aperture_fallback_assigns_only_a_speaker_without_lip_motion_evidence() {
+        let motion = |active: usize, inactive: usize| SpeakerQuadrantEvidence {
+            active_motion_hits: active, active_frames: 12,
+            inactive_motion_hits: inactive, inactive_frames: 12,
+            ..SpeakerQuadrantEvidence::default()
+        };
+        let aperture = |active: usize, inactive: usize| SpeakerQuadrantEvidence {
+            active_aperture_hits: active, active_aperture_frames: 12,
+            inactive_aperture_hits: inactive, inactive_aperture_frames: 12,
+            ..SpeakerQuadrantEvidence::default()
+        };
+        let mut evidence = HashMap::new();
+        evidence.insert("A".to_string(), [
+            ("top-left", motion(1,1)), ("top-right", motion(1,1)),
+            ("bottom-left", motion(1,1)), ("bottom-right", motion(9,1)),
+        ].into_iter().collect());
+        evidence.insert("B".to_string(), [
+            ("top-left", motion(1,1)), ("top-right", motion(10,1)),
+            ("bottom-left", motion(1,1)), ("bottom-right", motion(1,1)),
+        ].into_iter().collect());
+        evidence.insert("C".to_string(), [
+            ("top-left", motion(1,1)), ("top-right", motion(1,1)),
+            ("bottom-left", motion(1,1)), ("bottom-right", motion(1,1)),
+        ].into_iter().collect());
+        for (quadrant, active, inactive) in [
+            ("top-left",2,2), ("top-right",1,4),
+            ("bottom-left",10,2), ("bottom-right",2,4),
+        ] {
+            evidence.get_mut("C").unwrap().insert(quadrant, aperture(active,inactive));
+        }
+        evidence.insert("D".to_string(), [
+            ("top-left", motion(11,1)), ("top-right", motion(1,1)),
+            ("bottom-left", motion(1,1)), ("bottom-right", motion(1,1)),
+        ].into_iter().collect());
+        let assignments = assign_speaker_camera_quadrants(&evidence);
+        assert_eq!(assignments.get("A"), Some(&"bottom-right"));
+        assert_eq!(assignments.get("B"), Some(&"top-right"));
+        assert_eq!(assignments.get("C"), Some(&"bottom-left"));
+        assert_eq!(assignments.get("D"), Some(&"top-left"));
+    }
+
+    #[test]
     fn global_camera_assignment_resolves_a_greedy_quadrant_collision() {
         let evidence_for = |active_rate: f64, inactive_rate: f64| {
             SpeakerQuadrantEvidence {
@@ -2886,6 +3060,7 @@ mod caption_tests {
                 inactive_motion_sum: inactive_rate * 12.0,
                 inactive_motion_hits: (inactive_rate * 12.0).round() as usize,
                 inactive_frames: 12,
+                ..SpeakerQuadrantEvidence::default()
             }
         };
         let mut evidence = HashMap::new();
@@ -3034,6 +3209,7 @@ mod caption_tests {
                 inactive_motion_sum: inactive_rate * 12.0,
                 inactive_motion_hits: (inactive_rate * 12.0).round() as usize,
                 inactive_frames: 12,
+                ..SpeakerQuadrantEvidence::default()
             }
         };
         let mut evidence = HashMap::new();
@@ -3076,6 +3252,7 @@ mod caption_tests {
                         inactive_motion_sum: 0.0,
                         inactive_motion_hits: 0,
                         inactive_frames: 10,
+                        ..SpeakerQuadrantEvidence::default()
                     },
                 ),
                 (
@@ -3087,6 +3264,7 @@ mod caption_tests {
                         inactive_motion_sum: 0.0,
                         inactive_motion_hits: 0,
                         inactive_frames: 10,
+                        ..SpeakerQuadrantEvidence::default()
                     },
                 ),
             ]
