@@ -1498,8 +1498,9 @@ fn face_tracking_crop_expression(
         let detections = detector.detect(&frame);
         let tracked = tracker.update(&detections);
         let mut frame_faces = Vec::new();
-        // Keep only the largest valid face signature in each camera quadrant
-        // for this frame. AMI's four close-ups each contain one principal face.
+        // Retain each valid face candidate and its mouth/control signatures.
+        // The persistent participant face is selected after the full scan so
+        // larger non-face Haar detections cannot take over a camera quadrant.
         for face in tracked {
             face_observations_total += 1;
             let area = face.rect.area();
@@ -2445,6 +2446,93 @@ mod caption_tests {
             vec![20; 12],
         );
         assert!(motion.is_some_and(|value| value > 2.8));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_face_anchor_beats_a_larger_off_center_false_detection() {
+        let false_positive = FrameFace {
+            id: 8,
+            center: 0.33,
+            center_y: 0.81,
+            quadrant: "bottom-left",
+            area: 5_000.0,
+            mouth: vec![5; 60],
+            control: vec![5; 24],
+        };
+        let tracker_replacement = FrameFace {
+            id: 9,
+            center: 0.36,
+            center_y: 0.90,
+            quadrant: "bottom-left",
+            area: 2_100.0,
+            mouth: vec![9; 60],
+            control: vec![9; 24],
+        };
+        let faces = vec![false_positive, tracker_replacement];
+        let selected = select_primary_quadrant_face(
+            &faces,
+            "bottom-left",
+            7,
+            (0.35, 0.89),
+            0.065,
+        )
+        .expect("nearby tracker replacement should match the persistent face anchor");
+        assert_eq!(selected.id, 9);
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_face_anchor_rejects_distant_false_detections() {
+        let false_positive = FrameFace {
+            id: 8,
+            center: 0.33,
+            center_y: 0.81,
+            quadrant: "bottom-left",
+            area: 5_000.0,
+            mouth: vec![5; 60],
+            control: vec![5; 24],
+        };
+        assert!(select_primary_quadrant_face(
+            &[false_positive],
+            "bottom-left",
+            7,
+            (0.35, 0.89),
+            0.065,
+        )
+        .is_none());
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_face_id_is_preferred_when_present() {
+        let primary = FrameFace {
+            id: 7,
+            center: 0.42,
+            center_y: 0.91,
+            quadrant: "bottom-left",
+            area: 1_900.0,
+            mouth: vec![7; 60],
+            control: vec![7; 24],
+        };
+        let closer_false_positive = FrameFace {
+            id: 8,
+            center: 0.35,
+            center_y: 0.89,
+            quadrant: "bottom-left",
+            area: 5_000.0,
+            mouth: vec![8; 60],
+            control: vec![8; 24],
+        };
+        let selected = select_primary_quadrant_face(
+            &[closer_false_positive, primary],
+            "bottom-left",
+            7,
+            (0.35, 0.89),
+            0.065,
+        )
+        .expect("the primary tracker ID should remain authoritative");
+        assert_eq!(selected.id, 7);
     }
 
     #[test]
