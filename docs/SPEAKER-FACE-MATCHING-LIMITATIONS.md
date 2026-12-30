@@ -6,7 +6,7 @@ RustKlap's speaker-aware framing is a **visual track association heuristic**, no
 
 - Audio diarization supplies anonymous speaker labels and time intervals.
 - The video path detects and tracks visible frontal faces using the bundled CPU face detector.
-- At a low sampling rate (2 frames per second), it compares pixel changes in a mouth-region crop with changes in a control region above the mouth. This attempts to discount camera motion, lighting changes and whole-head movement.
+- At a low sampling rate (4 frames per second), it compares pixel changes in a mouth-region crop with changes in a control region above the mouth. This attempts to discount camera motion, lighting changes and whole-head movement. Because the scan rate is much lower than a normal video frame rate, its tracker uses a wider centroid-distance gate and tolerates up to 12 missed samples (three seconds) before closing a face track; the later quadrant-purity filter still rejects tracks that migrate between camera regions.
 - A face track is considered only when its mouth-motion score clears a minimum threshold and is clearly stronger than competing tracks.
 - An association requires repeated evidence; a new face assignment is not accepted on a single frame. Ambiguous overlapping speaker intervals are not treated as a unique active speaker for a single-face crop.
 
