@@ -279,7 +279,7 @@ ffmpeg -hide_banner -loglevel error -y \
 
 # Pair the actual synchronized headset mix with the four-person video.
 ffmpeg -hide_banner -loglevel error -y -i "$WORK/four-person-mosaic.mp4" \
-  -i $WORK/${MEETING_ID}.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
+  -i "$WORK/${MEETING_ID}.Mix-Headset.wav" -map 0:v:0 -map 1:a:0 \
   -c:v copy -c:a aac -b:a 128k -t "$COMMON_DURATION" -shortest "$WORK/four-person-paired.mp4"
 streams="$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$WORK/four-person-paired.mp4" | sort | tr '\n' ' ')"
 if [[ "$streams" != *audio* || "$streams" != *video* ]]; then
