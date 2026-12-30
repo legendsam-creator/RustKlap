@@ -98,6 +98,22 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+      - name: Prepare independent ES2002a fixture
+        env:
+          AMI_CORPUS_DIR: ${{ github.workspace }}/dist/ami-corpus-es2002a
+          AMI_MEETING_ID: ES2002a
+          AMI_INCLUDE_SINGLE_PERSON_AUDIO: "0"
+        run: bash scripts/prepare-ami-media.sh
+
+      - name: Upload independent ES2002a fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: ami-es2002a-media
+          path: dist/ami-corpus-es2002a/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
   ami-single-person:
     name: Single-person AMI audiovisual benchmark
     runs-on: ubuntu-24.04
@@ -269,6 +285,99 @@ jobs:
             dist/ami-av-benchmark/rustklap-speaker-face.log
             dist/ami-av-benchmark/benchmark-result.txt
             dist/ami-av-benchmark/rustklap-output/clip_01.mp4
+            dist/ami-multiperson-benchmark/*.json
+            dist/ami-multiperson-benchmark/*.srt
+            dist/ami-multiperson-benchmark/*.log
+            dist/ami-multiperson-benchmark/benchmark-result.txt
+            dist/ami-multiperson-benchmark/rustklap-output/shared/clip_01.mp4
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 1
+
+  ami-independent-multi-person:
+    name: Held-out four-participant AMI ES2002a benchmark
+    runs-on: ubuntu-24.04
+    needs: [prepare-ami-models, prepare-ami-media]
+    timeout-minutes: 120
+    env:
+      AMI_CORPUS_DIR: ${{ github.workspace }}/dist/ami-corpus-es2002a
+      AMI_MEETING_ID: ES2002a
+      AMI_CAMERA_A: Closeup1
+      AMI_CAMERA_B: Closeup4
+      AMI_CAMERA_C: Closeup2
+      AMI_CAMERA_D: Closeup3
+      AMI_PARTICIPANT_A: ID
+      AMI_PARTICIPANT_B: PM
+      AMI_PARTICIPANT_C: UI
+      AMI_PARTICIPANT_D: ME
+    steps:
+      - name: Check out RustKlap
+        uses: actions/checkout@v4
+
+      - name: Download independent ES2002a fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-es2002a-media
+          path: dist/ami-corpus-es2002a
+
+      - name: Verify independent fixture checksums
+        run: (cd dist/ami-corpus-es2002a && sha256sum --check SHA256SUMS)
+
+      - name: Ensure media/build dependencies
+        run: |
+          set -euo pipefail
+          missing=()
+          for tool in ffmpeg ffprobe curl bzip2 cmake; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if ! ldconfig -p 2>/dev/null | grep -Eq 'libclang(-[0-9]+)?\.so'; then
+            missing+=(libclang-dev)
+          fi
+          if (("${#missing[@]}" == 0)); then
+            echo "Media/build tools and libclang are already available on the hosted runner."
+          else
+            echo "Installing missing dependencies: ${missing[*]}"
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg curl bzip2 cmake libclang-dev
+          fi
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Resolve locked dependency graph before caching
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          CARGO_NET_RETRY: "5"
+        run: cargo generate-lockfile
+
+      - name: Download verified AMI model artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ami-native-models
+          path: dist/native-models
+
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rustklap-ami-es2002a-multi-person-native-v1
+
+      - name: Remove potentially incomplete cached sherpa native outputs
+        run: cargo clean -p sherpa-onnx-sys
+
+      - name: Build RustKlap with native diarization and face tracking
+        run: cargo build --release --locked --features native-diarization
+
+      - name: Run held-out ES2002a four-participant benchmark
+        run: bash scripts/ami-multiperson-benchmark.sh
+
+      - name: Upload held-out ES2002a diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustklap-ami-es2002a-independent-diagnostics
+          path: |
             dist/ami-multiperson-benchmark/*.json
             dist/ami-multiperson-benchmark/*.srt
             dist/ami-multiperson-benchmark/*.log
