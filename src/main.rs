@@ -1267,7 +1267,9 @@ fn face_tracking_crop_expression(
         center: f64,
         quadrant: &'static str,
         area: f64,
-        mouth_motion: f64,
+        // None means there was no usable comparison frame; Some(0.0) means
+        // the comparison ran and measured no localized mouth movement.
+        mouth_motion: Option<f64>,
     }
 
     #[derive(Clone)]
@@ -1447,8 +1449,7 @@ fn face_tracking_crop_expression(
                 })
                 .map(|previous| {
                     lip_motion_score(&previous.mouth, &mouth, &previous.control, &control)
-                })
-                .unwrap_or(0.0);
+                });
             history.push_back(TimedFaceRegions {
                 timestamp,
                 mouth,
@@ -1461,9 +1462,11 @@ fn face_tracking_crop_expression(
                 history.pop_front();
             }
 
-            max_mouth_motion = max_mouth_motion.max(motion);
-            if dialogue_active && motion >= MIN_MOUTH_MOTION {
-                eligible_motion_samples += 1;
+            if let Some(motion) = motion {
+                max_mouth_motion = max_mouth_motion.max(motion);
+                if dialogue_active && motion >= MIN_MOUTH_MOTION {
+                    eligible_motion_samples += 1;
+                }
             }
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
@@ -1480,7 +1483,7 @@ fn face_tracking_crop_expression(
                 center: center.clamp(0.0, 1.0),
                 quadrant,
                 area: area as f64,
-                mouth_motion: if dialogue_active { motion } else { 0.0 },
+                mouth_motion: if dialogue_active { motion } else { None },
             });
         }
 
@@ -1508,7 +1511,7 @@ fn face_tracking_crop_expression(
         if dialogue_active
             && frame_faces
                 .iter()
-                .any(|face| face.mouth_motion >= MIN_MOUTH_MOTION)
+                .any(|face| face.mouth_motion.is_some_and(|motion| motion >= MIN_MOUTH_MOTION))
         {
             frames_with_motion_candidates += 1;
         }
@@ -1647,7 +1650,7 @@ fn face_tracking_crop_expression(
                 continue;
             };
             if let Some(face) = observation.faces.iter().find(|face| face.id == *track_id) {
-                quadrant_motion[quadrant_index] = Some(face.mouth_motion);
+                quadrant_motion[quadrant_index] = face.mouth_motion;
             }
         }
         accumulate_speaker_quadrant_evidence(
@@ -1714,7 +1717,7 @@ fn face_tracking_crop_expression(
                             .copied()
                     });
                 if let Some(face) = selected_face {
-                    if face.mouth_motion >= MIN_MOUTH_MOTION {
+                    if face.mouth_motion.is_some_and(|motion| motion >= MIN_MOUTH_MOTION) {
                         *identity_votes
                             .entry(label.to_string())
                             .or_default()
