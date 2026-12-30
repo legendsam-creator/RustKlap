@@ -1345,7 +1345,7 @@ fn face_tracking_crop_expression(
         .arg(format!("{duration:.3}"))
         .args([
             "-vf",
-            "fps=4,scale=480:-2:flags=area,format=gray",
+            "fps=4,scale='min(640,iw)':-2:flags=area,format=gray",
             "-start_number",
             "0",
             "-c:v",
