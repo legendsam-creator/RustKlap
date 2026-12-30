@@ -1309,6 +1309,9 @@ struct FaceTrackSummary {
 }
 
 #[cfg(feature = "face-tracking")]
+const MAX_PRIMARY_FACE_QUADRANT_CENTER_OFFSET: f64 = 0.16;
+
+#[cfg(feature = "face-tracking")]
 fn select_primary_face_tracks(
     tracks: &std::collections::HashMap<u32, FaceTrackSummary>,
     min_observations: usize,
@@ -1316,7 +1319,7 @@ fn select_primary_face_tracks(
 ) -> std::collections::HashMap<&'static str, u32> {
     let mut best_by_quadrant: std::collections::HashMap<
         &'static str,
-        (u32, usize, f64),
+        (u32, usize, f64, f64),
     > = std::collections::HashMap::new();
 
     for (&track_id, summary) in tracks {
@@ -1343,28 +1346,64 @@ fn select_primary_face_tracks(
                 continue;
             }
 
-            // Prefer repeated observations over accumulated pixel area.
-            // A large but intermittent Haar rectangle must not outrank the
-            // face region that is consistently detected in this quadrant.
+            // In a fixed 2x2 close-up mosaic, a persistent peripheral Haar
+            // rectangle can outlive the actual participant face. Require the
+            // track's mean center to remain plausibly close to the quadrant
+            // center before it can anchor mouth-motion evidence.
+            let Some(centers) = summary.quadrant_centers.get(quadrant) else {
+                continue;
+            };
+            if centers.is_empty() {
+                continue;
+            }
+            let center_x =
+                centers.iter().map(|point| point.0).sum::<f64>() / centers.len() as f64;
+            let center_y =
+                centers.iter().map(|point| point.1).sum::<f64>() / centers.len() as f64;
+            let (quadrant_center_x, quadrant_center_y) = match quadrant {
+                "top-left" => (0.25, 0.25),
+                "top-right" => (0.75, 0.25),
+                "bottom-left" => (0.25, 0.75),
+                "bottom-right" => (0.75, 0.75),
+                _ => continue,
+            };
+            let center_offset =
+                (center_x - quadrant_center_x).hypot(center_y - quadrant_center_y);
+            if !center_offset.is_finite()
+                || center_offset > MAX_PRIMARY_FACE_QUADRANT_CENTER_OFFSET
+            {
+                continue;
+            }
+
+            // Among plausible face locations, prefer repeated observations.
+            // Face area and centrality are tie-breakers, not ways to promote
+            // a peripheral detector rectangle into the primary anchor.
             let replace = best_by_quadrant
                 .get(quadrant)
-                .map(|(best_id, best_count, best_mean_area)| {
+                .map(|(best_id, best_count, best_mean_area, best_offset)| {
                     count > *best_count
-                        || (count == *best_count && mean_area > *best_mean_area)
+                        || (count == *best_count && center_offset < *best_offset)
                         || (count == *best_count
+                            && (center_offset - *best_offset).abs() <= f64::EPSILON
+                            && mean_area > *best_mean_area)
+                        || (count == *best_count
+                            && (center_offset - *best_offset).abs() <= f64::EPSILON
                             && (mean_area - *best_mean_area).abs() <= f64::EPSILON
                             && track_id < *best_id)
                 })
                 .unwrap_or(true);
             if replace {
-                best_by_quadrant.insert(quadrant, (track_id, count, mean_area));
+                best_by_quadrant.insert(
+                    quadrant,
+                    (track_id, count, mean_area, center_offset),
+                );
             }
         }
     }
 
     best_by_quadrant
         .into_iter()
-        .map(|(quadrant, (track_id, _, _))| (quadrant, track_id))
+        .map(|(quadrant, (track_id, _, _, _))| (quadrant, track_id))
         .collect()
 }
 
@@ -2531,30 +2570,57 @@ mod caption_tests {
 
     #[cfg(feature = "face-tracking")]
     #[test]
-    fn primary_face_track_selection_prefers_observation_persistence_over_rectangle_area() {
+    fn primary_face_track_selection_rejects_peripheral_persistent_false_positive() {
         let mut tracks = HashMap::new();
-        let small_frequent = FaceTrackSummary {
+        let peripheral_frequent = FaceTrackSummary {
             observations: (0..357)
                 .map(|index| (index as f64 * 0.25, 0.35))
                 .collect(),
             quadrant_observations: [("bottom-left", 357)].into_iter().collect(),
             quadrant_area: [("bottom-left", 357.0 * 2_360.8)].into_iter().collect(),
+            quadrant_centers: [("bottom-left", vec![(0.351, 0.892); 357])]
+                .into_iter()
+                .collect(),
             ..FaceTrackSummary::default()
         };
-        tracks.insert(1, small_frequent);
+        tracks.insert(1, peripheral_frequent);
 
-        let larger_persistent = FaceTrackSummary {
+        let participant_face = FaceTrackSummary {
             observations: (0..212)
                 .map(|index| (index as f64 * 0.25, 0.33))
                 .collect(),
             quadrant_observations: [("bottom-left", 212)].into_iter().collect(),
             quadrant_area: [("bottom-left", 212.0 * 4_518.4)].into_iter().collect(),
+            quadrant_centers: [("bottom-left", vec![(0.329, 0.814); 212])]
+                .into_iter()
+                .collect(),
             ..FaceTrackSummary::default()
         };
-        tracks.insert(40, larger_persistent);
+        tracks.insert(40, participant_face);
 
         let selected = select_primary_face_tracks(&tracks, 20, 0.80);
-        assert_eq!(selected.get("bottom-left"), Some(&1));
+        assert_eq!(selected.get("bottom-left"), Some(&40));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_face_track_selection_leaves_quadrant_unanchored_when_all_tracks_are_peripheral() {
+        let mut tracks = HashMap::new();
+        let peripheral = FaceTrackSummary {
+            observations: (0..357)
+                .map(|index| (index as f64 * 0.25, 0.35))
+                .collect(),
+            quadrant_observations: [("bottom-left", 357)].into_iter().collect(),
+            quadrant_area: [("bottom-left", 357.0 * 2_360.8)].into_iter().collect(),
+            quadrant_centers: [("bottom-left", vec![(0.351, 0.892); 357])]
+                .into_iter()
+                .collect(),
+            ..FaceTrackSummary::default()
+        };
+        tracks.insert(1, peripheral);
+
+        let selected = select_primary_face_tracks(&tracks, 20, 0.80);
+        assert!(!selected.contains_key("bottom-left"));
     }
 
     #[cfg(feature = "face-tracking")]
