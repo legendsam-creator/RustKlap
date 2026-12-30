@@ -3020,7 +3020,10 @@ mod caption_tests {
             inactive_aperture_hits: inactive, inactive_aperture_frames: 12,
             ..SpeakerQuadrantEvidence::default()
         };
-        let mut evidence = HashMap::new();
+        let mut evidence: HashMap<
+            String,
+            HashMap<&'static str, SpeakerQuadrantEvidence>,
+        > = HashMap::new();
         evidence.insert("A".to_string(), [
             ("top-left", motion(1,1)), ("top-right", motion(1,1)),
             ("bottom-left", motion(1,1)), ("bottom-right", motion(9,1)),
