@@ -1193,6 +1193,22 @@ struct FrameFace {
 }
 
 #[cfg(feature = "face-tracking")]
+fn select_fallback_quadrant_face<'a>(
+    faces: &'a [FrameFace],
+    quadrant: &'static str,
+) -> Option<&'a FrameFace> {
+    faces
+        .iter()
+        .filter(|face| face.quadrant == quadrant)
+        .max_by(|left, right| {
+            left.area
+                .partial_cmp(&right.area)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| right.id.cmp(&left.id))
+        })
+}
+
+#[cfg(feature = "face-tracking")]
 fn select_primary_quadrant_face<'a>(
     faces: &'a [FrameFace],
     quadrant: &'static str,
@@ -1284,7 +1300,7 @@ fn select_primary_face_tracks(
 ) -> std::collections::HashMap<&'static str, u32> {
     let mut best_by_quadrant: std::collections::HashMap<
         &'static str,
-        (u32, usize, f64),
+        (u32, f64, usize, f64),
     > = std::collections::HashMap::new();
 
     for (&track_id, summary) in tracks {
@@ -1311,25 +1327,34 @@ fn select_primary_face_tracks(
                 continue;
             }
 
+            // A tracker can repeatedly lock onto a smaller background false
+            // positive. Rank candidates by accumulated detected face area
+            // (pixel area × observations), not observation count alone.
+            let persistence_area = count as f64 * mean_area;
             let replace = best_by_quadrant
                 .get(quadrant)
-                .map(|(best_id, best_count, best_mean_area)| {
-                    count > *best_count
-                        || (count == *best_count && mean_area > *best_mean_area)
-                        || (count == *best_count
+                .map(|(best_id, best_score, best_count, best_mean_area)| {
+                    persistence_area > *best_score
+                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
+                            && count > *best_count)
+                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
+                            && count == *best_count
+                            && mean_area > *best_mean_area)
+                        || ((persistence_area - *best_score).abs() <= f64::EPSILON
+                            && count == *best_count
                             && (mean_area - *best_mean_area).abs() <= f64::EPSILON
                             && track_id < *best_id)
                 })
                 .unwrap_or(true);
             if replace {
-                best_by_quadrant.insert(quadrant, (track_id, count, mean_area));
+                best_by_quadrant.insert(quadrant, (track_id, persistence_area, count, mean_area));
             }
         }
     }
 
     best_by_quadrant
         .into_iter()
-        .map(|(quadrant, (track_id, _, _))| (quadrant, track_id))
+        .map(|(quadrant, (track_id, _, _, _))| (quadrant, track_id))
         .collect()
 }
 
@@ -1618,21 +1643,37 @@ fn face_tracking_crop_expression(
         std::collections::VecDeque<TimedFaceRegions>,
     > = HashMap::new();
     let mut primary_face_region_matches = [0usize; 4];
+    let mut fallback_face_region_matches = [0usize; 4];
     for observation in &mut frame_observations {
         for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-            let Some((primary_track_id, anchor)) = primary_face_anchors.get(quadrant).copied() else {
-                continue;
+            let face = if let Some((primary_track_id, anchor)) =
+                primary_face_anchors.get(quadrant).copied()
+            {
+                // Once a quadrant has a stable face anchor, detections outside
+                // that anchor are rejected rather than allowed to steal motion.
+                let Some(face) = select_primary_quadrant_face(
+                    &observation.faces,
+                    quadrant,
+                    primary_track_id,
+                    anchor,
+                    MAX_PRIMARY_FACE_CENTER_DRIFT,
+                ) else {
+                    continue;
+                };
+                primary_face_region_matches[quadrant_index] += 1;
+                face
+            } else {
+                // Sparse/single-camera clips can fragment one person's track
+                // IDs so no individual track clears the persistence gate.
+                // Retain per-quadrant motion from available detections only in
+                // those unanchored regions; anchored multi-person regions stay
+                // protected from off-center Haar false positives.
+                let Some(face) = select_fallback_quadrant_face(&observation.faces, quadrant) else {
+                    continue;
+                };
+                fallback_face_region_matches[quadrant_index] += 1;
+                face
             };
-            let Some(face) = select_primary_quadrant_face(
-                &observation.faces,
-                quadrant,
-                primary_track_id,
-                anchor,
-                MAX_PRIMARY_FACE_CENTER_DRIFT,
-            ) else {
-                continue;
-            };
-            primary_face_region_matches[quadrant_index] += 1;
             let history = quadrant_motion_histories.entry(*quadrant).or_default();
             let motion = timed_region_motion(
                 history,
@@ -1660,7 +1701,7 @@ fn face_tracking_crop_expression(
             frames_with_motion_candidates += 1;
         }
     }
-    for quadrant in CAMERA_QUADRANTS {
+    for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
         if let Some((track_id, (center_x, center_y))) = primary_face_anchors.get(quadrant) {
             eprintln!(
                 "[speaker-framing] primary-face-anchor quadrant={} track_id={} center=({:.3},{:.3}) matched_frames={}",
@@ -1668,7 +1709,13 @@ fn face_tracking_crop_expression(
                 track_id,
                 center_x,
                 center_y,
-                primary_face_region_matches[CAMERA_QUADRANTS.iter().position(|item| *item == quadrant).unwrap_or(0)]
+                primary_face_region_matches[quadrant_index]
+            );
+        } else {
+            eprintln!(
+                "[speaker-framing] primary-face-anchor quadrant=inconclusive quadrant_name={} fallback_matched_frames={}",
+                quadrant,
+                fallback_face_region_matches[quadrant_index]
             );
         }
     }
@@ -2446,6 +2493,72 @@ mod caption_tests {
             vec![20; 12],
         );
         assert!(motion.is_some_and(|value| value > 2.8));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn primary_face_track_selection_weights_persistence_by_face_area() {
+        let mut tracks = HashMap::new();
+        let mut small_frequent = FaceTrackSummary::default();
+        small_frequent.observations = (0..357)
+            .map(|index| (index as f64 * 0.25, 0.35))
+            .collect();
+        small_frequent.quadrant_observations.insert("bottom-left", 357);
+        small_frequent
+            .quadrant_area
+            .insert("bottom-left", 357.0 * 2_360.8);
+        tracks.insert(1, small_frequent);
+
+        let mut larger_persistent = FaceTrackSummary::default();
+        larger_persistent.observations = (0..212)
+            .map(|index| (index as f64 * 0.25, 0.33))
+            .collect();
+        larger_persistent.quadrant_observations.insert("bottom-left", 212);
+        larger_persistent
+            .quadrant_area
+            .insert("bottom-left", 212.0 * 4_518.4);
+        tracks.insert(40, larger_persistent);
+
+        let selected = select_primary_face_tracks(&tracks, 20, 0.80);
+        assert_eq!(selected.get("bottom-left"), Some(&40));
+    }
+
+    #[cfg(feature = "face-tracking")]
+    #[test]
+    fn unanchored_quadrant_can_use_sparse_largest_face_candidates() {
+        let smaller = FrameFace {
+            id: 1,
+            center: 0.44,
+            center_y: 0.51,
+            quadrant: "bottom-left",
+            area: 1_700.0,
+            mouth: vec![1; 60],
+            control: vec![1; 24],
+        };
+        let larger = FrameFace {
+            id: 2,
+            center: 0.47,
+            center_y: 0.52,
+            quadrant: "bottom-left",
+            area: 2_100.0,
+            mouth: vec![2; 60],
+            control: vec![2; 24],
+        };
+        let other_quadrant = FrameFace {
+            id: 3,
+            center: 0.80,
+            center_y: 0.75,
+            quadrant: "bottom-right",
+            area: 5_000.0,
+            mouth: vec![3; 60],
+            control: vec![3; 24],
+        };
+        let selected = select_fallback_quadrant_face(
+            &[smaller, larger, other_quadrant],
+            "bottom-left",
+        )
+        .expect("unanchored sparse quadrant should retain its own candidate");
+        assert_eq!(selected.id, 2);
     }
 
     #[cfg(feature = "face-tracking")]
