@@ -1180,6 +1180,13 @@ struct TimedFaceRegions {
     control: Vec<u8>,
 }
 
+#[cfg(feature = "face-tracking")]
+struct FaceRegionCandidate {
+    area: f64,
+    mouth: Vec<u8>,
+    control: Vec<u8>,
+}
+
 // Maintain one history per camera quadrant, not per tracker ID. The detector
 // can assign a new ID to the same visible person after a missed frame or pose
 // change; camera-local history preserves the time-separated comparison.
@@ -1461,7 +1468,7 @@ fn face_tracking_crop_expression(
         let mut frame_faces = Vec::new();
         // Keep only the largest valid face signature in each camera quadrant
         // for this frame. AMI's four close-ups each contain one principal face.
-        let mut quadrant_regions: [Option<(f64, Vec<u8>, Vec<u8>)>; 4] =
+        let mut quadrant_regions: [Option<FaceRegionCandidate>; 4] =
             std::array::from_fn(|_| None);
 
         for face in tracked {
@@ -1487,9 +1494,13 @@ fn face_tracking_crop_expression(
             let selected_region = &mut quadrant_regions[quadrant_index];
             if selected_region
                 .as_ref()
-                .is_none_or(|(largest_area, _, _)| area as f64 > *largest_area)
+                .is_none_or(|candidate| area as f64 > candidate.area)
             {
-                *selected_region = Some((area as f64, mouth, control));
+                *selected_region = Some(FaceRegionCandidate {
+                    area: area as f64,
+                    mouth,
+                    control,
+                });
             }
             let summary = track_summaries.entry(face.id).or_default();
             summary.total_area += area as f64;
@@ -1511,11 +1522,11 @@ fn face_tracking_crop_expression(
 
         let mut quadrant_motion = [None; 4];
         for (quadrant_index, quadrant) in CAMERA_QUADRANTS.iter().enumerate() {
-            let Some((_, mouth, control)) = quadrant_regions[quadrant_index].take() else {
+            let Some(region) = quadrant_regions[quadrant_index].take() else {
                 continue;
             };
             let history = previous_quadrant_regions.entry(*quadrant).or_default();
-            let motion = timed_region_motion(history, timestamp, mouth, control);
+            let motion = timed_region_motion(history, timestamp, region.mouth, region.control);
             if dialogue_active {
                 if let Some(motion) = motion {
                     max_mouth_motion = max_mouth_motion.max(motion);
