@@ -771,7 +771,7 @@ fn assign_speaker_camera_quadrants(
     }
 
     let mut best = None;
-    search(&scores, &minimum_scores, 0, 0.0, &mut Vec::new(), &mut best);
+    search(&scores, &minimum_scores, 0, 0, 0.0, &mut Vec::new(), &mut best);
     let Some((_, assignment)) = best else {
         return std::collections::HashMap::new();
     };
